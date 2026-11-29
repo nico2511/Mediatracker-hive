@@ -107,6 +107,9 @@ def test_parcours_suivi_patch_followed_declenche_rattrapage(client):
     row = db.get(Media, mid)
     row.new_episode_policy = "auto"
     row.on_hold = False
+    followed_before = len(
+        list(db.scalars(select(Event).where(Event.type == "media.followed", Event.media_id == mid)))
+    )
     db.commit()
     db.close()
     r = client.patch(f"/api/v1/media/{mid}", json={"followed": True}, headers=csrf(client))
@@ -116,6 +119,46 @@ def test_parcours_suivi_patch_followed_declenche_rattrapage(client):
     assert row.followed is True
     assert row.catch_up_pending is True
     assert row.next_source_poll_at is not None
+    followed_events = list(db.scalars(select(Event).where(Event.type == "media.followed", Event.media_id == mid)))
+    assert len(followed_events) == followed_before + 1
+    event = followed_events[-1]
+    assert event.payload["title"] == row.title
+    assert event.payload["tmdb_id"] == row.tmdb_id
+    db.close()
+
+
+def test_parcours_suivi_patch_followed_pas_de_doublon_si_deja_suivi(client):
+    """PATCH followed=true sans transition ne journalise pas media.followed."""
+    login(client)
+    created = client.post(
+        "/api/v1/media",
+        json={"type": "series", "title": "Serie-patch-deja-suivie", "year": 2020},
+        headers=csrf(client),
+    )
+    assert created.status_code == 201, created.text
+    mid = created.json()["id"]
+    r = client.patch(f"/api/v1/media/{mid}", json={"followed": True}, headers=csrf(client))
+    assert r.status_code == 200, r.text
+    db = client.app.state.session_factory()
+    events = list(db.scalars(select(Event).where(Event.type == "media.followed", Event.media_id == mid)))
+    assert len(events) == 1
+    db.close()
+
+
+def test_parcours_suivi_patch_unfollowed_journalise(client):
+    """Fiche détail : PATCH followed=false journalise media.unfollowed."""
+    login(client)
+    mid = _unfollowed_series(client, title="Serie-patch-unfollow-event")
+    r_follow = client.patch(f"/api/v1/media/{mid}", json={"followed": True}, headers=csrf(client))
+    assert r_follow.status_code == 200, r_follow.text
+    r = client.patch(f"/api/v1/media/{mid}", json={"followed": False}, headers=csrf(client))
+    assert r.status_code == 200, r.text
+    db = client.app.state.session_factory()
+    row = db.get(Media, mid)
+    assert row is not None and row.followed is False
+    event = db.scalar(select(Event).where(Event.type == "media.unfollowed", Event.media_id == mid))
+    assert event is not None
+    assert event.payload["title"] == row.title
     db.close()
 
 

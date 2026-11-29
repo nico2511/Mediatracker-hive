@@ -1,5 +1,5 @@
 import { mount, flushPromises } from "@vue/test-utils";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRouter, createWebHistory } from "vue-router";
 
 import HealthActivityView from "./HealthActivityView.vue";
@@ -28,7 +28,11 @@ const sampleBody = {
   lit_block_edges: [],
   level1_edges: [{ from: "Rangement", to: "Telechargements", count: 4, count_label: "4" }],
   edge_details: {},
-  rng5_exit_stats: {},
+  station_exit_stats: {
+    RNG5: {
+      C16: { passes_24h: 2, median_ms: 1200 },
+    },
+  },
   station_details: {
     RNG5: {
       outbound: [
@@ -51,6 +55,22 @@ const sampleBody = {
     edge_count_visible: 33,
     untraceable_count: 6,
     lines: [{ number: 5, name: "Rangement", color: "#CF009E", x: 640, y: 390 }],
+    level2_station_ids: ["RNG5", "DL1"],
+    station_interiors: {
+      RNG5: {
+        has_interior: true,
+        mechanisms: [{ id: "M1", label: "Finaliser", code: "finalize", refs: "" }],
+        exits: [
+          {
+            order: 1,
+            edge_id: "C16",
+            dest: "JF1",
+            line_color: "#0A9BD8",
+            display_dest: "Liaison médias",
+          },
+        ],
+      },
+    },
     stations: [
       {
         id: "RNG5",
@@ -62,11 +82,19 @@ const sampleBody = {
         y: 360,
         instrumented: true,
       },
+      {
+        id: "DL1",
+        line: "Telechargements",
+        line_number: 4,
+        label: "Téléchargement",
+        color: "#048A41",
+        x: 400,
+        y: 300,
+        instrumented: true,
+      },
     ],
-    edges: [],
+    edges: [{ id: "C16", origin: "RNG5", dest: "JF1", kind: "declenche", untraceable: false }],
     diagnostics: [],
-    rng5_mechanisms: [],
-    rng5_exits: [],
     peer_off_plan: { x: 890, y: 640, label: "Pair (hors plan)" },
     ruche_ring: { cx: 800, cy: 465, r: 75 },
     retention_days: 7,
@@ -77,6 +105,74 @@ vi.mock("../api", () => ({
   api: vi.fn(async () => sampleBody),
   userFacingApiError: (_err: unknown, fallback: string) => fallback,
 }));
+
+function mockMobileViewport() {
+  Object.defineProperty(window, "matchMedia", {
+    writable: true,
+    configurable: true,
+    value: vi.fn().mockImplementation((query: string) => ({
+      matches: /max-width:\s*720px/.test(query),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  });
+}
+
+async function mountActivity() {
+  const router = createRouter({
+    history: createWebHistory(),
+    routes: [{ path: "/", component: { template: "<div />" } }],
+  });
+  const wrapper = mount(HealthActivityView, {
+    global: { plugins: [router] },
+  });
+  await flushPromises();
+  return wrapper;
+}
+
+describe("HealthActivityView — mobile (≤720 px)", () => {
+  beforeEach(() => {
+    mockMobileViewport();
+  });
+
+  afterEach(() => {
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      configurable: true,
+      value: vi.fn().mockImplementation(() => ({
+        matches: false,
+        media: "",
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+  });
+
+  it("ne déplie aucune ligne au chargement", async () => {
+    const wrapper = await mountActivity();
+    expect(wrapper.find(".metro-mobile").exists()).toBe(true);
+    expect(wrapper.findAll(".acc-b")).toHaveLength(0);
+  });
+
+  it("déplie puis replie une ligne au clic sur l’en-tête", async () => {
+    const wrapper = await mountActivity();
+    const toggle = wrapper.find(".acc-toggle");
+    expect(toggle.exists()).toBe(true);
+    await toggle.trigger("click");
+    expect(wrapper.findAll(".acc-b")).toHaveLength(1);
+    await toggle.trigger("click");
+    expect(wrapper.findAll(".acc-b")).toHaveLength(0);
+  });
+});
 
 describe("HealthActivityView", () => {
   it("affiche les KPI quand la collecte a des données", async () => {
@@ -90,7 +186,8 @@ describe("HealthActivityView", () => {
     await flushPromises();
     expect(wrapper.find("[data-testid='health-activity']").exists()).toBe(true);
     expect(wrapper.text()).toContain("rames en cours");
-    expect(wrapper.text()).toContain("Finalisation");
+    expect(wrapper.text()).toContain("Téléchargement");
+    expect(wrapper.find("[data-testid='map-zoom-level']").text()).toBe("1.00");
   });
 
   it("affiche l'état vide sans collecte", async () => {

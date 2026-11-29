@@ -43,6 +43,13 @@ _HEALTH_LABEL = {"ok": "ok", "degraded": "dégradé", "down": "indisponible"}
 _GIB = 1024 * 1024 * 1024
 
 
+def _instrument_ha_action(action: str) -> None:
+    from mediatracker.metro.instrument_phase3 import instrument_not5_ha_action
+    from mediatracker.metro.record import safe_instrument
+
+    safe_instrument(instrument_not5_ha_action, action=action)
+
+
 class DownloadSummary(BaseModel):
     active: int
     progress: int
@@ -207,6 +214,11 @@ def ha_summary(
 ) -> HaSummary:
     del _principal
     settings = request.app.state.settings
+    from mediatracker.metro.instrument_extensions import instrument_passive_read
+    from mediatracker.metro.record import safe_instrument
+
+    safe_instrument(instrument_passive_read, station="NOT4")
+    safe_instrument(instrument_passive_read, station="SUI5")
     update = _update(db)
     return HaSummary(
         downloads=_downloads(db),
@@ -244,6 +256,7 @@ def ha_check_sources(
 ) -> ActionOut:
     del _principal
     settings = request.app.state.settings
+    _instrument_ha_action("check-sources")
     if not source_configured(db, settings):
         raise Problem(422, "Source", "Configurez l'URL Wawacity pour vérifier les sources.")
     scheduled = request_source_check(db)
@@ -258,6 +271,7 @@ def ha_refresh_catalog(
 ) -> ActionOut:
     del _principal
     settings = request.app.state.settings
+    _instrument_ha_action("refresh-catalog")
     sources = sources_for_catalog(db, settings)
     if not sources:
         raise Problem(422, "Source", "Configurez l'URL Wawacity pour actualiser les nouveautés.")
@@ -281,6 +295,7 @@ def ha_scan_library(
     _principal=Depends(require_scope("write")),
 ) -> ActionOut:
     del _principal
+    _instrument_ha_action("scan-library")
     report = force_scan(db, request.app.state.settings)
     return ActionOut(ok=True, detail=f"{report.seen} fichier(s) vu(s), {report.matched} reconnu(s).")
 
@@ -292,6 +307,7 @@ def ha_pause_downloads(
     _principal=Depends(require_scope("write")),
 ) -> ActionOut:
     del _principal
+    _instrument_ha_action("downloads-pause")
     set_downloads_held(db, True, downloader=_downloader(db, request))
     return ActionOut(ok=True, detail="Téléchargements en pause.")
 
@@ -303,6 +319,7 @@ def ha_resume_downloads(
     _principal=Depends(require_scope("write")),
 ) -> ActionOut:
     del _principal
+    _instrument_ha_action("downloads-resume")
     set_downloads_held(db, False, downloader=_downloader(db, request))
     return ActionOut(ok=True, detail="Téléchargements repris.")
 
@@ -315,6 +332,7 @@ def ha_restart(
 ) -> ActionOut:
     """Pause aria2, commit, then exit 1 so Docker restarts the container."""
     del _principal
+    _instrument_ha_action("restart")
     from mediatracker.core.restart import pause_downloader, schedule_container_stop
 
     pause_downloader(_downloader(db, request))

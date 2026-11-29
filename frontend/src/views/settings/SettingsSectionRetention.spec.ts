@@ -176,6 +176,12 @@ describe("Réglages — libellés dynamiques", () => {
     const scanLabels = scan.findAll("label span").map((node) => node.text());
     expect(scanLabels).not.toContain("Corbeille");
     expect(scanLabels).not.toContain("Après téléchargement");
-    expect(scan.text()).toContain("Corbeille");
+    expect(scan.text()).toContain("Réglages › Bibliothèque");
+    expect(scan.text()).not.toContain("Dossier médias");
+    routeSection.value = "corbeille";
+    const corbeille = mountSettings();
+    await flushPromises();
+    expect(corbeille.text()).toContain("Corbeille");
+    expect(corbeille.text()).toContain("Dossier corbeille");
   });
 });

@@ -203,6 +203,9 @@ def test_settle_does_not_scan_clean_done_rows(client, app):
         for _ in range(8):
             db.add(Download(media_item_id=item.id, state="done"))
         db.commit()
+        from mediatracker.core.attach_deferred import join_pending
+
+        join_pending()
         queries, hook = _count(app.state.engine)
         try:
             _settle_obtained_siblings(db, datetime.now(timezone.utc), app.state.settings)

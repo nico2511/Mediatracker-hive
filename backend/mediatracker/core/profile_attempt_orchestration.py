@@ -498,12 +498,15 @@ def orchestrate_profile_first_poll(
     last: PollReport | None = None
     chosen: PollReport | None = None
     had_error = False
+    sources_touched: set[str] = set()
+    fallback_used = False
     links_retained_any_page = False
     winning_profile_id: int | None = None
     winning_profile: Profile | None = None
     scoped_attach = attach_profile_download_id is not None and attach_profile_item_id is not None
 
     for attempt in iter_profile_source_attempts(chain.profiles, order):
+        sources_touched.add(attempt.source)
         if attempt.source == "hive":
             if not hive_on:
                 continue
@@ -615,6 +618,7 @@ def orchestrate_profile_first_poll(
                 chosen=chosen,
             )
         if fallback_report is not None and _poll_attempt_success(fallback_report):
+            fallback_used = True
             chosen = fallback_report
             last = fallback_report
 
@@ -696,6 +700,15 @@ def orchestrate_profile_first_poll(
 
         apply_with_retry(factory, "Contexte profil téléchargement rediscovery", _attach_download_profile)
 
+    from mediatracker.metro.instrument_phase3 import instrument_orchestration_sources
+    from mediatracker.metro.record import safe_instrument
+
+    safe_instrument(
+        instrument_orchestration_sources,
+        sources=sources_touched,
+        fallback_used=fallback_used,
+        had_report=result is not None,
+    )
     return result
 
 

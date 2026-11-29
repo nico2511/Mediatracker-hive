@@ -66,6 +66,10 @@ def set_runtime_notify_mode(mode: str) -> None:
     global _runtime_notify_mode
     if mode in {MODE_CONNECTED, MODE_FALLBACK}:
         _runtime_notify_mode = mode
+        from mediatracker.metro.instrument_phase3 import instrument_dl4_websocket
+        from mediatracker.metro.record import safe_instrument
+
+        safe_instrument(instrument_dl4_websocket, connected=mode == MODE_CONNECTED)
 
 
 def read_notify_mode(db: Session) -> str:
@@ -133,6 +137,10 @@ def handle_notification(
     from mediatracker.core.worker_wake import REASON_ARIA2_EVENT, wake_worker
 
     wake_worker(db, settings, REASON_ARIA2_EVENT, commit=commit)
+    from mediatracker.metro.instrument_phase3 import instrument_dl4_websocket
+    from mediatracker.metro.record import safe_instrument
+
+    safe_instrument(instrument_dl4_websocket, connected=True, notified=True)
     return True
 
 

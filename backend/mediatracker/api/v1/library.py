@@ -167,6 +167,76 @@ def _out(row: LibraryFile) -> LibraryFileOut:
     )
 
 
+class LibraryBatchOut(BaseModel):
+    id: int
+    kind: str
+    kind_label: str
+    title: str
+    detail: str
+    trash_count: int = 0
+    move_count: int = 0
+    created_at: datetime
+    undone_at: datetime | None = None
+    can_undo: bool = False
+
+
+class LibraryBatchesOut(BaseModel):
+    items: list[LibraryBatchOut] = Field(default_factory=list)
+
+
+class LibraryAutomationOut(BaseModel):
+    id: str
+    label: str
+    description: str
+    active: bool = False
+    badge: str
+    last_at: datetime | None = None
+    next_at: datetime | None = None
+    last_label: str | None = None
+    next_label: str | None = None
+    info_line: str | None = None
+    settings_href: str
+    settings_label: str
+
+
+class LibraryAutomationsOut(BaseModel):
+    items: list[LibraryAutomationOut] = Field(default_factory=list)
+    active_count: int = 0
+    total_count: int = 0
+    last_scan_at: datetime | None = None
+
+
+@router.get("/batches", response_model=LibraryBatchesOut)
+def library_batches(
+    request: Request,
+    db: Session = Depends(get_db),
+    _principal=Depends(require_scope("read")),
+    limit: int = Query(50, ge=1, le=100),
+) -> LibraryBatchesOut:
+    del request, _principal
+    from mediatracker.library.batch_journal import list_batches
+
+    return LibraryBatchesOut(items=[LibraryBatchOut(**row) for row in list_batches(db, limit=limit)])
+
+
+@router.get("/automations", response_model=LibraryAutomationsOut)
+def library_automations_route(
+    request: Request,
+    db: Session = Depends(get_db),
+    _principal=Depends(require_scope("read")),
+) -> LibraryAutomationsOut:
+    del _principal
+    from mediatracker.library.library_automations import library_automations
+
+    raw = library_automations(db, request.app.state.settings)
+    return LibraryAutomationsOut(
+        items=[LibraryAutomationOut(**row) for row in raw["items"]],
+        active_count=int(raw["active_count"]),
+        total_count=int(raw["total_count"]),
+        last_scan_at=raw.get("last_scan_at"),
+    )
+
+
 @router.post("/scan", response_model=ScanOut)
 def run_scan(
     request: Request,
@@ -282,12 +352,13 @@ def verify_all_start(
     return _verify_all_out(snapshot(db))
 
 
-@router.get("/files", response_model=LibraryFilePage)
+@router.get("/files", response_model=LibraryFilePage, deprecated=True)
 def list_files(
     db: Session = Depends(get_db),
     _principal=Depends(require_scope("read")),
     status: str | None = Query(default=None, pattern="^(matched|review|unmatched|missing)$"),
 ) -> LibraryFilePage:
+    """Deprecated: use ``GET /library/review``. Kept for API tokens and tools."""
     del _principal
     stmt = select(LibraryFile)
     if status is None:
@@ -298,7 +369,7 @@ def list_files(
     return LibraryFilePage(items=[_out(row) for row in rows])
 
 
-@router.post("/files/{file_id}/match", response_model=LibraryFileOut)
+@router.post("/files/{file_id}/match", response_model=LibraryFileOut, deprecated=True)
 def match_library_file(
     file_id: int,
     body: MatchIn,
@@ -306,6 +377,7 @@ def match_library_file(
     db: Session = Depends(get_db),
     _principal=Depends(require_scope("write")),
 ) -> LibraryFileOut:
+    """Deprecated: prefer ``POST /library/folders/bind`` or ``scanner.match_file`` in-process."""
     del _principal
     row = db.get(LibraryFile, file_id)
     if row is None:
@@ -992,13 +1064,12 @@ def library_incomplete(
     db: Session = Depends(get_db),
     _principal=Depends(require_scope("read")),
 ) -> IncompleteOut:
-    """Recompute the incomplete folder. A due automatic pass runs first, at most once an hour."""
+    """Snapshot of the incomplete folder. Automatic cleanup stays on the worker."""
     del _principal
-    from mediatracker.core.incomplete import incomplete_snapshot, maybe_clean_incomplete
+    from mediatracker.core.incomplete import incomplete_snapshot
     from mediatracker.core.storage import storage_layout
 
     settings = request.app.state.settings
-    maybe_clean_incomplete(db, settings)
     return _incomplete_out(
         db,
         incomplete_snapshot(db, settings),
@@ -1060,12 +1131,13 @@ def library_poster(
     return FileResponse(image)
 
 
-@router.get("/folders", response_model=FolderPage)
+@router.get("/folders", response_model=FolderPage, deprecated=True)
 def library_folders(
     request: Request,
     db: Session = Depends(get_db),
     _principal=Depends(require_scope("read")),
 ) -> FolderPage:
+    """Deprecated: folders are listed in ``GET /library/review`` and ``library.list_folders``."""
     del _principal
     movies, series = library_roots(db, request.app.state.settings)
     skip = _scan_skip(db, request.app.state.settings)
@@ -1169,7 +1241,9 @@ def rename_library_folder(
         return RenameOut(id=None, moves=0, already=True)
     schedule_library_refresh(db, datetime.now(timezone.utc))
     db.commit()
-    return RenameOut(id=row.id, moves=len(row.moves or []))
+    from mediatracker.library.batch_journal import move_count
+
+    return RenameOut(id=row.id, moves=move_count(row.moves))
 
 
 @router.post("/folders/undo", response_model=RenameOut)
@@ -1184,7 +1258,9 @@ def undo_library_rename(
     except LibraryPlanError as exc:
         raise Problem(409, "Conflit", exc.message) from exc
     db.commit()
-    return RenameOut(id=row.id, moves=len(row.moves or []))
+    from mediatracker.library.batch_journal import move_count
+
+    return RenameOut(id=row.id, moves=move_count(row.moves))
 
 
 class FollowFolderIn(BaseModel):
@@ -1292,12 +1368,13 @@ def _empty_roots(db: Session, settings):
     return (layout.movies_dir, layout.series_dir), protected
 
 
-@router.get("/empty-folders", response_model=EmptyPage)
+@router.get("/empty-folders", response_model=EmptyPage, deprecated=True)
 def list_empty_folders(
     request: Request,
     db: Session = Depends(get_db),
     _principal=Depends(require_scope("read")),
 ) -> EmptyPage:
+    """Deprecated: empty folders are included in ``GET /library/review``."""
     del _principal
     roots, protected = _empty_roots(db, request.app.state.settings)
     rows = preview_empty_folders(*roots, protected=protected)
@@ -1363,6 +1440,7 @@ class BindOut(BaseModel):
     title: str
     attached: int
     media_id: int
+    rename_id: int | None = None
 
 
 def _glanced(tmdb: TmdbClient, item):
@@ -1407,7 +1485,7 @@ def bind_library_folder_route(
     folder, _root, kind = _locate(db, settings, body.path)
     media_type = body.type or kind
     try:
-        renamed, media, attached = bind_library_folder(
+        renamed, media, attached, rename_id = bind_library_folder(
             db, settings, folder, tmdb_id=body.tmdb_id, media_type=media_type
         )
     except LibraryPlanError as exc:
@@ -1419,6 +1497,7 @@ def bind_library_folder_route(
         title=media.title,
         attached=attached,
         media_id=media.id,
+        rename_id=rename_id,
     )
 
 
@@ -1503,6 +1582,7 @@ class JellyfinAlignOut(BaseModel):
     moved: int = 0
     refresh: str | None = None
     refreshed: int = 0
+    rename_id: int | None = None
 
 
 class ValidatedIn(BaseModel):

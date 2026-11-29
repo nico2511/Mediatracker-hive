@@ -67,7 +67,9 @@ def test_from_episode_source_swallows_links_for_exception(monkeypatch):
 
     db = MagicMock()
     db.scalars.return_value.all.return_value = []
-    row = SimpleNamespace(id=42, poll_quality_profile_id=None, error_code=None, error=None)
+    row = SimpleNamespace(
+        id=42, poll_quality_profile_id=None, error_code=None, error=None, skipped_link_ids=[]
+    )
     item = SimpleNamespace(id=1, season=1, episode=2)
     media = SimpleNamespace(
         title="Ouvrage Démo",
@@ -154,7 +156,9 @@ def test_second_episode_source_runs_after_first_links_for_raises(monkeypatch):
 
     db = MagicMock()
     db.scalars.return_value.all.return_value = []
-    row = SimpleNamespace(id=1, poll_quality_profile_id=None, error_code=None, error=None)
+    row = SimpleNamespace(
+        id=1, poll_quality_profile_id=None, error_code=None, error=None, skipped_link_ids=[]
+    )
     item = SimpleNamespace(id=1, season=1, episode=1)
     media = SimpleNamespace(
         title="Ouvrage Démo",

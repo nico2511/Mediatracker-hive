@@ -732,7 +732,6 @@ async function submitQuotaReset() {
 
 <style scoped>
 .hive-ruche-members {
-  max-width: 72rem;
   gap: 1rem;
   padding-bottom: 2rem;
 }

@@ -40,21 +40,21 @@ def maybe_reconcile_aria2(
     *,
     now: datetime | None = None,
     downloader=None,
-) -> None:
+) -> bool:
     """Wait until aria2 answers, then purge stale GIDs and re-queue orphaned rows once."""
     global _DONE_ONCE, _LIST_FAIL_AT, _LIST_FAIL_LOGGED
     if _DONE_ONCE:
-        return
+        return False
     moment = now or datetime.now(timezone.utc)
     if _LIST_FAIL_AT is not None and moment - _LIST_FAIL_AT < _LIST_RETRY_COOLDOWN:
-        return
+        return False
     _row, client = _downloader(db, settings, downloader)
     if client is None:
         _DONE_ONCE = True
-        return
+        return False
     health = client.health()
     if health.status != "ok":
-        return
+        return False
     try:
         entries = _list_entries(client)
     except Exception as exc:
@@ -62,7 +62,7 @@ def maybe_reconcile_aria2(
         if not _LIST_FAIL_LOGGED:
             logger.warning("Impossible de lire la file aria2 au démarrage : %s", exc)
             _LIST_FAIL_LOGGED = True
-        return
+        return False
     _LIST_FAIL_AT = None
     _LIST_FAIL_LOGGED = False
     living = {entry.gid for entry in entries}
@@ -90,6 +90,7 @@ def maybe_reconcile_aria2(
             requeued,
             unpaused,
         )
+    return True
 
 
 def _list_entries(client) -> list[Aria2QueueEntry]:

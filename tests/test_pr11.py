@@ -179,6 +179,7 @@ def test_bind_folder_stamps_tmdb_and_does_not_queue(client, app):
     assert body["tmdb_id"] == 900002
     assert body["attached"] == 1
     assert "tmdbid-900002" in body["path"]
+    assert body.get("rename_id") is not None
     assert client.get("/api/v1/downloads").json()["items"] == []
     listed = client.get(f"/api/v1/media/{body['media_id']}/items").json()
     episode = listed["seasons"][0]["episodes"][0]
@@ -485,19 +486,21 @@ def test_dead_links_fail_instead_of_staying_pending_and_retry_all_rediscovers(cl
     try:
         tick(db, app.state.settings, now=now, debrid=debrid, downloader=_Downloader())
         row = db.get(Download, created.json()["download_id"])
-        assert row.state == "failed"
-        assert row.state != "pending"
+        assert row.state == "pending"
+        assert row.error_code == "REDISCOVER"
+        assert row.next_retry_at is not None
         listed = client.get("/api/v1/downloads").json()
-        assert listed["items"][0]["state"] == "failed"
+        assert listed["items"][0]["state"] == "pending"
+        assert listed["items"][0]["error_code"] == "REDISCOVER"
         cleared = client.post("/api/v1/downloads/clear-completed", headers=csrf(client))
         assert cleared.status_code == 200, cleared.text
         assert cleared.json()["removed"] == 0
         again = client.get("/api/v1/downloads").json()
-        assert again["items"][0]["state"] == "failed"
-        retried = client.post(f"/api/v1/downloads/{row.id}/retry-all", headers=csrf(client))
-        assert retried.status_code == 200, retried.text
-        assert retried.json()["state"] == "pending"
-        assert retried.json()["error_code"] == "REDISCOVER"
+        assert again["items"][0]["state"] == "pending"
+        forced = client.post(f"/api/v1/downloads/{row.id}/force-search", headers=csrf(client))
+        assert forced.status_code == 200, forced.text
+        assert forced.json()["state"] == "pending"
+        assert forced.json()["source_rounds"] == 0
         db.refresh(row)
         row.state = "failed"
         second = Download(

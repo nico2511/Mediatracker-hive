@@ -257,7 +257,17 @@ def test_pick_dead_only_on_main_tries_repli_when_other_live(client, db_session, 
         episode=1,
         external_id="wawa:1080-dead",
     )
-    live_repli = _hd_episode_one()
+    live_repli = LinkCandidate(
+        url="https://dl-protect.link/repli720",
+        kind="ddl_protected",
+        hoster="rapidgator",
+        quality="720p",
+        language="VFF",
+        season=1,
+        episode=1,
+        filename="Demo.S01E01.720p.WEB.H264.VF.mkv",
+        external_id="wawa:720-live",
+    )
     db_session.add(
         Link(
             media_item_id=item.id,

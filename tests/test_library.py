@@ -211,22 +211,36 @@ def test_manual_match_and_api_scan(client, app, monkeypatch):
     scanned = client.post("/api/v1/library/scan", headers=csrf(client))
     assert scanned.status_code == 200, scanned.text
     assert scanned.json()["matched"] == 2
-    pending = client.get("/api/v1/library/files")
-    assert pending.status_code == 200
-    titles = {item["parsed_title"] for item in pending.json()["items"]}
-    assert titles == {"Ambigu", "The Show", "Exemple"}
-    show = next(item for item in pending.json()["items"] if item["parsed_title"] == "The Show")
-    matched = client.post(
-        f"/api/v1/library/files/{show['id']}/match",
-        json={"tmdb_id": 77, "type": "series"},
-        headers=csrf(client),
-    )
-    assert matched.status_code == 200, matched.text
-    assert matched.json()["status"] == "matched"
-    assert matched.json()["media_id"]
-    left = {item["parsed_title"] for item in client.get("/api/v1/library/files").json()["items"]}
-    assert left == {"Ambigu", "Exemple"}
-    episodes = client.get(f"/api/v1/media/{matched.json()['media_id']}/items").json()
+    db = app.state.session_factory()
+    try:
+        tmdb = FakeTmdb()
+        show = (
+            db.query(LibraryFile)
+            .filter(LibraryFile.parsed_title == "The Show", LibraryFile.status == "unmatched")
+            .one()
+        )
+        from mediatracker.library.scanner import match_file
+
+        match_file(
+            db,
+            show,
+            tmdb_id=77,
+            media_type="series",
+            now=datetime.now(timezone.utc),
+            tmdb=tmdb,
+        )
+        db.commit()
+        assert show.status == "matched"
+        assert show.media_id is not None
+        media_id = show.media_id
+        still_unmatched = {
+            row.parsed_title
+            for row in db.query(LibraryFile).filter(LibraryFile.status.in_(("review", "unmatched")))
+        }
+        assert still_unmatched == {"Ambigu", "Exemple"}
+    finally:
+        db.close()
+    episodes = client.get(f"/api/v1/media/{media_id}/items").json()
     episode = episodes["seasons"][0]["episodes"][0]
     assert episode["downloaded"] is True
     assert episode["episode"] == 2

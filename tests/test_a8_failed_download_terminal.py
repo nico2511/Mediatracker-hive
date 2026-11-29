@@ -17,7 +17,8 @@ from tests.test_pipeline import FakeDebrid, FakeDownloader, _enable_debrid, _lin
 from mediatracker.core.aria2_reconcile import maybe_reconcile_aria2, reset_startup_reconcile
 from mediatracker.core.incomplete import maybe_clean_incomplete
 from mediatracker.core.pipeline import tick
-from mediatracker.core.pipeline.constants import MAX_ATTEMPTS
+from mediatracker.core.pipeline.constants import MAX_ATTEMPTS, REDISCOVER
+from mediatracker.core.pipeline.jobs import _fail
 from mediatracker.core.source_poll import _blocking_download, refresh_library_claims, run_poll
 from mediatracker.db.models import Download, Event, Link, Media, MediaItem, WebhookDelivery
 from mediatracker.events.deliver import deliver_due
@@ -40,12 +41,13 @@ class _FlakyDebrid(FakeDebrid):
         return super().unlock(url)
 
 
-def _fail_job(client, app) -> tuple[int, FakeDebrid]:
+def _rediscover_after_manual_rate_limit(client, app) -> tuple[int, FakeDebrid]:
+    """Lien manuel en RATE_LIMIT, puis tour des sources ; attente REDISCOVER si vide."""
     login(client)
     _enable_debrid(app)
     saved = client.patch(
         "/api/v1/settings",
-        json={"values": {"download_source_order": "wawacity"}},
+        json={"values": {"download_source_order": "wawacity,comet"}},
         headers=csrf(client),
     )
     assert saved.status_code == 200, saved.text
@@ -61,10 +63,26 @@ def _fail_job(client, app) -> tuple[int, FakeDebrid]:
             moment = _advance_past_backoff(moment, min(attempt, MAX_ATTEMPTS))
             tick(db, app.state.settings, now=moment, debrid=debrid, downloader=downloader)
             db.refresh(row)
-            if row.state == "failed":
+            if row.state == "pending" and row.error_code == REDISCOVER:
                 break
-        assert row.state == "failed"
+        assert row.state == "pending"
+        assert row.error_code == REDISCOVER
         download_id = row.id
+    finally:
+        db.close()
+    return download_id, debrid
+
+
+def _fail_job(client, app) -> tuple[int, FakeDebrid]:
+    """Téléchargement en erreur définitive RATE_LIMIT (hors reprise auto du poll)."""
+    download_id, debrid = _rediscover_after_manual_rate_limit(client, app)
+    db = app.state.session_factory()
+    try:
+        row = db.get(Download, download_id)
+        _fail(db, row, "RATE_LIMIT", "Trop de requêtes.", NOW)
+        db.commit()
+        assert row.state == "failed"
+        assert row.error_code == "RATE_LIMIT"
     finally:
         db.close()
     return download_id, debrid
@@ -185,13 +203,15 @@ def test_fill_missing_requeues_failed_when_poll_finds_links(client, app):
 
 
 def test_fill_missing_keeps_debrid_failed_blocking(client, app):
-    download_id, _debrid = _fail_job(client, app)
+    download_id, debrid = _fail_job(client, app)
     db = app.state.session_factory()
     try:
         download = db.get(Download, download_id)
         item = db.get(MediaItem, download.media_item_id)
         media = db.get(Media, item.media_id)
-        assert download.error_code not in {None, "NO_LINK", "PROFILE", "POLL_PROFILE_MISSING"}
+        assert download.state == "failed"
+        assert download.error_code == "RATE_LIMIT"
+        assert len(debrid.seen) >= MAX_ATTEMPTS
         item.state = "missing"
         item.downloaded = False
         item.watched = False
@@ -212,6 +232,7 @@ def test_fill_missing_keeps_debrid_failed_blocking(client, app):
         assert report.queued == 0
         db.refresh(download)
         assert download.state == "failed"
+        assert download.error_code == "RATE_LIMIT"
     finally:
         db.close()
 

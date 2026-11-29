@@ -8,14 +8,14 @@ HOME_BLOCKS = ROOT / "frontend" / "src" / "components" / "HomePersonalBlocks.vue
 
 
 def test_key_views_import_poster_card():
-    views = (
-        ROOT / "frontend" / "src" / "views" / "HomeView.vue",
-        ROOT / "frontend" / "src" / "views" / "MediaListView.vue",
-    )
-    for path in views:
-        source = path.read_text(encoding="utf-8")
-        assert "PosterCard" in source
-        assert "pc-grid" in source
+    home = ROOT / "frontend" / "src" / "views" / "HomeView.vue"
+    media = ROOT / "frontend" / "src" / "views" / "MediaListView.vue"
+    home_source = home.read_text(encoding="utf-8")
+    assert "PosterCard" in home_source
+    assert "HomePosterGrid" in home_source
+    media_source = media.read_text(encoding="utf-8")
+    assert "PosterCard" in media_source
+    assert "pc-grid" in media_source
 
 
 def test_home_to_watch_episode_badge_uses_overlay_slot():

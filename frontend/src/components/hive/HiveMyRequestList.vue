@@ -260,7 +260,6 @@ async function retract(item: HiveMyRequestItem) {
   padding: 0;
   display: grid;
   gap: 0.75rem;
-  max-width: 56rem;
 }
 
 .hive-mine-group {

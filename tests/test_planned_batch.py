@@ -5,7 +5,7 @@ from pathlib import Path
 
 from tests.conftest import csrf, login
 
-from mediatracker.core.library_plan import rename_folder, undo_rename
+from mediatracker.core.library_plan import _plan, rename_folder, undo_rename
 from mediatracker.core.source_select import select_variants
 from mediatracker.db.models import LibraryFile, Media, MediaItem
 from mediatracker.providers.base import EpisodeQuery, SourcePreferences, SourceResult
@@ -81,6 +81,17 @@ def test_ensorceleuses_does_not_take_pitch_black():
     assert [item.filename for item in kept] == ["Practical.Magic.2.2026.MULTi.VF2.1080p.WEBRip.mkv"]
 
 
+def test_plan_series_file_uses_library_destination_format(tmp_path):
+    series = tmp_path / "Series"
+    folder = series / "Show Demo"
+    folder.mkdir(parents=True)
+    video = folder / "Show.Demo.S01E01.mkv"
+    video.write_bytes(b"video")
+    moves = _plan(folder, series, "series", "Show Demo", 2021, 12345)
+    _, dest = next(item for item in moves if item[0] == video)
+    assert dest.name == "Show Demo (2021) - S01E01.mkv"
+
+
 def test_original_name_survives_a_rename_and_undo(tmp_path, client, app):
     del client
     films = tmp_path / "Films"
@@ -117,7 +128,7 @@ def test_original_name_survives_a_rename_and_undo(tmp_path, client, app):
         assert move["original_name"] == release
         stored = db.query(LibraryFile).one()
         assert stored.original_name == release
-        assert stored.path.endswith("Sorcières Démo 2 (2026)/Sorcières Démo 2.mkv")
+        assert stored.path.endswith("Sorcières Démo 2 (2026)/Sorcières Démo 2 (2026).mkv")
         undo_rename(db, renamed.id)
         db.commit()
         stored = db.query(LibraryFile).one()

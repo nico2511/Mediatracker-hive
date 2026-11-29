@@ -31,9 +31,7 @@ Bouton **Aperçu du prochain passage** : listes *Sera supprimé* et *Annoncé, p
 
 ## Téléchargements incomplets
 
-| Clé | Défaut | Rôle |
-| --- | --- | --- |
-| `incomplete_cleanup_enabled` | false | Après aperçu dans **Bibliothèque** (onglet *Nettoyage*) |
+Interrupteur : [Réglages Bibliothèque](bibliotheque.md) (`incomplete_cleanup_enabled`, défaut `false`, après aperçu dans **Bibliothèque**, onglet *Nettoyage*).
 
 Quand c’est activé : orphelins déjà en bibliothèque, fichiers minuscules et contrôles aria2 peuvent partir à la corbeille ; les autres incomplets restent le nombre de jours indiqué dans **Durées fixes** ci-dessous.
 

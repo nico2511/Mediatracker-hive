@@ -12,10 +12,19 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from mediatracker.config import Settings
 from mediatracker.db.models import Setting
+
+_LAYOUT_SETTING_KEYS = (
+    "media_dir",
+    "library_movies_path",
+    "library_series_path",
+    "downloads_dir",
+    "trash_dir",
+)
 
 logger = logging.getLogger(__name__)
 
@@ -31,17 +40,22 @@ class StorageLayout:
 
 def storage_layout(db: Session, settings: Settings) -> StorageLayout:
     data = Path(settings.data_dir)
-    media = on_disk(_chosen(db, "media_dir", settings.media_dir) or (data / "media"))
+    overrides = {
+        row.key: row.value
+        for row in db.scalars(select(Setting).where(Setting.key.in_(_LAYOUT_SETTING_KEYS))).all()
+        if row.value
+    }
+    media = on_disk(_chosen_map(overrides, "media_dir", settings.media_dir) or (data / "media"))
     movies = on_disk(
-        _chosen(db, "library_movies_path", settings.movies_dir or settings.library_movies_path)
+        _chosen_map(overrides, "library_movies_path", settings.movies_dir or settings.library_movies_path)
         or (media / "Films")
     )
     series = on_disk(
-        _chosen(db, "library_series_path", settings.series_dir or settings.library_series_path)
+        _chosen_map(overrides, "library_series_path", settings.series_dir or settings.library_series_path)
         or (media / "Series")
     )
-    downloads = on_disk(_chosen(db, "downloads_dir", settings.downloads_dir) or (data / "downloads"))
-    trash = on_disk(_chosen(db, "trash_dir", settings.trash_dir) or (data / ".trash"))
+    downloads = on_disk(_chosen_map(overrides, "downloads_dir", settings.downloads_dir) or (data / "downloads"))
+    trash = on_disk(_chosen_map(overrides, "trash_dir", settings.trash_dir) or (data / ".trash"))
     return StorageLayout(
         media_dir=media,
         movies_dir=movies,
@@ -211,10 +225,10 @@ def library_on_local_disk(db: Session, settings: Settings) -> bool:
     return not same_filesystem_warning(layout)
 
 
-def _chosen(db: Session, key: str, env_value: str | Path | None) -> Path | None:
-    row = db.get(Setting, key)
-    if row is not None and row.value:
-        return Path(row.value)
+def _chosen_map(overrides: dict[str, str], key: str, env_value: str | Path | None) -> Path | None:
+    override = overrides.get(key)
+    if override:
+        return Path(override)
     if env_value is None or str(env_value) == "":
         return None
     return Path(env_value)

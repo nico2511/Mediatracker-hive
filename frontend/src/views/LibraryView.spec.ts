@@ -107,6 +107,30 @@ const emptyIncomplete = {
   total_written_bytes: 0,
 };
 
+const emptyLibraryBatches = { items: [] as unknown[] };
+
+const emptyLibraryAutomations = {
+  items: [
+    {
+      id: "disk-scan",
+      label: "Scan du disque",
+      description: "Passe complète",
+      active: true,
+      badge: "Actif",
+      last_at: null,
+      next_at: null,
+      last_label: null,
+      next_label: null,
+      info_line: null,
+      settings_href: "/reglages/bibliotheque",
+      settings_label: "Réglages › Bibliothèque",
+    },
+  ],
+  active_count: 1,
+  total_count: 1,
+  last_scan_at: null,
+};
+
 const oneIncompleteFile = {
   path: "/data/incomplete/demo.mkv",
   name: "demo.mkv",
@@ -174,6 +198,12 @@ describe("LibraryView — revue films / séries", () => {
       if (url === "/api/v1/library/incomplete") {
         return emptyIncomplete;
       }
+      if (url === "/api/v1/library/batches") {
+        return emptyLibraryBatches;
+      }
+      if (url === "/api/v1/library/automations") {
+        return emptyLibraryAutomations;
+      }
       if (url === "/api/v1/media") {
         return { items: [] };
       }
@@ -193,31 +223,48 @@ describe("LibraryView — revue films / séries", () => {
 
     const text = wrapper.text();
     expect(text).toContain("Fichiers sur le disque uniquement");
-    expect(text).toContain("Films à ranger");
-    expect(text).toContain("Séries à ranger");
-    expect(text).toContain("Films OK");
-    expect(text).toContain("Séries OK");
+    expect(text).toContain("À ranger");
+    expect(text).toContain("État");
     expect(text).toContain("À traiter");
     expect(text).not.toContain("Importer l'historique");
     expect(text).not.toContain("Séries sans problème");
+    expect(wrapper.find('[data-library-block="align"]').exists()).toBe(true);
+    expect(wrapper.text()).toContain("Alignement Jellyfin");
+    expect(wrapper.find('[data-library-block="recent-moves"]').exists()).toBe(true);
+    expect(wrapper.text()).toContain("Derniers déplacements");
 
-    const problemFilms = wrapper.find('[data-library-section="problems-films"]');
-    const problemSeries = wrapper.find('[data-library-section="problems-series"]');
-    const contentFilms = wrapper.find('[data-library-section="content-films"]');
-    const contentSeries = wrapper.find('[data-library-section="content-series"]');
+    const aRangerToggle = wrapper.find('[data-library-block-toggle="a-ranger"]');
+    expect(aRangerToggle.exists()).toBe(true);
+    await aRangerToggle.trigger("click");
+    await flushPromises();
 
-    expect(problemFilms.exists()).toBe(true);
-    expect(problemSeries.exists()).toBe(true);
-    expect(contentFilms.exists()).toBe(true);
-    expect(contentSeries.exists()).toBe(true);
+    const aRangerList = wrapper.find("[data-library-a-ranger-list]");
+    expect(aRangerList.text()).toContain("Entrée Film P");
+    expect(aRangerList.text()).toContain("Entrée Série P");
 
-    expect(problemFilms.text()).toContain("Entrée Film P");
-    expect(problemSeries.text()).toContain("Entrée Série P");
-    expect(contentFilms.text()).toContain("Entrée Film C");
-    expect(contentSeries.text()).toContain("Entrée Série C");
+    await wrapper.find('[data-library-tab="etat"]').trigger("click");
+    await flushPromises();
+    const contentBlock = wrapper.find('[data-library-block="etat-content"]');
+    expect(contentBlock.exists()).toBe(true);
+    await wrapper.find('[data-library-block-toggle="etat-content"]').trigger("click");
+    await flushPromises();
+    const contentList = wrapper.find("[data-library-content-list]");
+    expect(contentList.exists()).toBe(true);
+    expect(contentList.text()).toContain("Entrée Film C");
+    expect(contentList.text()).toContain("Entrée Série C");
+    expect(contentList.findAll("a").length).toBeGreaterThan(0);
+    expect(wrapper.find("[data-library-content-pagination]").exists()).toBe(true);
+    expect(wrapper.find('[data-library-content-filter="all"]').exists()).toBe(true);
+    expect(wrapper.text()).toContain("Films OK");
+    expect(wrapper.text()).toContain("Séries OK");
+    expect(wrapper.find('[data-library-block="etat-analysis"]').exists()).toBe(true);
+    expect(wrapper.text()).toContain("Réparer toutes les fiches");
+    expect(wrapper.find('[data-library-block="etat-links"]').exists()).toBe(true);
+    expect(wrapper.text()).toContain("Liens utiles");
 
     expect(text).toMatch(/à traiter/);
-    expect(text).toContain("Relire les incomplets");
+    expect(wrapper.find("[data-library-analyze]").exists()).toBe(true);
+    expect(wrapper.text()).toContain("Actualiser");
   });
 });
 
@@ -259,6 +306,12 @@ describe("LibraryView — alignement Jellyfin", () => {
       }
       if (url === "/api/v1/library/incomplete") {
         return emptyIncomplete;
+      }
+      if (url === "/api/v1/library/batches") {
+        return emptyLibraryBatches;
+      }
+      if (url === "/api/v1/library/automations") {
+        return emptyLibraryAutomations;
       }
       if (url === "/api/v1/media") {
         return { items: [] };
@@ -312,6 +365,12 @@ describe("LibraryView — incomplets corbeille vide", () => {
           kept_recent_count: 2,
           keep_until: "2026-11-22T10:00:00+00:00",
         };
+      }
+      if (url === "/api/v1/library/batches") {
+        return emptyLibraryBatches;
+      }
+      if (url === "/api/v1/library/automations") {
+        return emptyLibraryAutomations;
       }
       if (url === "/api/v1/media") {
         return { items: [] };
@@ -379,6 +438,12 @@ describe("LibraryView — rétention corbeille", () => {
       }
       if (url === "/api/v1/library/incomplete") {
         return { ...emptyIncomplete, auto_enabled: true, files: [oneIncompleteFile] };
+      }
+      if (url === "/api/v1/library/batches") {
+        return emptyLibraryBatches;
+      }
+      if (url === "/api/v1/library/automations") {
+        return emptyLibraryAutomations;
       }
       if (url === "/api/v1/media") {
         return { items: [] };

@@ -47,11 +47,35 @@ TICK_SECONDS = int(ACTIVE_TICK_SECONDS)
 _LOCK = None
 
 
+def _instrument_worker_step(label: str, started: float, *, failed: bool, result: object = None) -> None:
+    from mediatracker.metro.instrument_extensions import (
+        instrument_worker_labeled_step,
+        worker_step_result_indicates_work,
+    )
+    from mediatracker.metro.record import _monotonic, is_pass_collection_active, safe_instrument
+
+    if not is_pass_collection_active():
+        return
+    did_work = worker_step_result_indicates_work(result) if not failed else True
+    safe_instrument(
+        instrument_worker_labeled_step,
+        label,
+        int((_monotonic() - started) * 1000),
+        failed=failed,
+        did_work=did_work,
+    )
+
+
 def _maybe_savepoint(db, label: str, fn) -> None:
     """Flush-only step: isolate failures with a SAVEPOINT."""
+    from mediatracker.metro.record import _monotonic
+
+    started = _monotonic()
+    failed = False
+    result = None
     try:
         with db.begin_nested():
-            fn()
+            result = fn()
     except OperationalError as exc:
         if is_sqlite_locked(exc):
             logger.warning("%s : base occupée, nouvel essai au prochain passage.", label)
@@ -59,21 +83,36 @@ def _maybe_savepoint(db, label: str, fn) -> None:
             from mediatracker.metro.record import safe_instrument
 
             safe_instrument(instrument_sqlite_locked, label=label)
+            from mediatracker.metro.instrument_phase3 import instrument_soc7_contention
+
+            safe_instrument(instrument_soc7_contention, locked=True, label=label)
             rollback_if_inactive(db)
             return
+        failed = True
         logger.exception("%s a échoué ; le passage continue.", label)
         rollback_if_inactive(db)
     except Exception:
+        failed = True
         logger.exception("%s a échoué ; le passage continue.", label)
+    finally:
+        _instrument_worker_step(label, started, failed=failed, result=result)
 
 
 def _maybe_session(db, label: str, fn) -> None:
     """Step that may commit, rollback, or run SQLite maintenance: no SAVEPOINT."""
+    from mediatracker.metro.record import _monotonic
+
+    started = _monotonic()
+    failed = False
+    result = None
     try:
-        fn()
+        result = fn()
     except Exception:
+        failed = True
         logger.exception("%s a échoué ; le passage continue.", label)
         db.rollback()
+    finally:
+        _instrument_worker_step(label, started, failed=failed, result=result)
 
 
 def _catchup_cherche_signals(db, settings) -> None:
@@ -97,7 +136,12 @@ def _hive_gossip_isolated(factory, settings) -> None:
 
 def _poll_sources_isolated(factory, settings) -> None:
     try:
-        if pump_forced_source_check_worker(factory, settings):
+        forced = pump_forced_source_check_worker(factory, settings)
+        from mediatracker.metro.instrument_extensions import instrument_src2_forced_poll
+        from mediatracker.metro.record import safe_instrument
+
+        safe_instrument(instrument_src2_forced_poll, forced=bool(forced))
+        if forced:
             return
         worker_poll_if_due(factory, settings)
     except OperationalError as exc:
@@ -164,8 +208,9 @@ def _worker_pass_body(db, settings, factory) -> None:
     _maybe_session(db, "SQLite", lambda: maybe_maintain_sqlite(db, settings))
     history_recorded = [False]
 
-    def _record_history() -> None:
+    def _record_history() -> bool:
         history_recorded[0] = maybe_record_metrics_history(db, settings)
+        return history_recorded[0]
 
     _maybe_savepoint(db, "Historique métriques", _record_history)
     _maybe_savepoint(
@@ -254,6 +299,9 @@ def main() -> None:
 
                     load_pass_collection_flag(factory)
                     safe_instrument(instrument_maintenance_block)
+                    from mediatracker.metro.instrument_phase3 import instrument_soc3_gate
+
+                    safe_instrument(instrument_soc3_gate, active=True)
                     acknowledge_worker_maintenance(db)
                     commit_retry(db)
                     waiter.wait(1.0)
@@ -263,6 +311,10 @@ def main() -> None:
                 from mediatracker.metro.record import flush_pass_buffer, resolve_deferred_instruments, safe_instrument
 
                 safe_instrument(instrument_worker_pass_soc_unblock)
+                from mediatracker.metro.instrument_phase3 import instrument_soc3_gate, instrument_soc7_contention
+
+                safe_instrument(instrument_soc3_gate, active=False)
+                safe_instrument(instrument_soc7_contention, locked=False)
                 commit_retry(db)
                 resolve_deferred_instruments()
                 flush_pass_buffer(factory)
@@ -279,12 +331,25 @@ def main() -> None:
         try:
             cleanup = factory()
             try:
-                maybe_clean_incomplete(cleanup, settings)
+                removed = maybe_clean_incomplete(cleanup, settings)
+                from mediatracker.metro.instrument_extensions import instrument_dl10_incomplete_cleanup
+                from mediatracker.metro.record import safe_instrument
+
+                safe_instrument(instrument_dl10_incomplete_cleanup, removed=removed)
             finally:
                 cleanup.close()
         except Exception:
             logger.exception("Nettoyage des téléchargements incomplets échoué.")
-        waiter.wait(compute_worker_pause(factory, settings))
+        sleep_s = compute_worker_pause(factory, settings)
+        from mediatracker.metro.instrument_extensions import instrument_worker_sleep
+        from mediatracker.metro.record import _monotonic, load_pass_collection_flag, safe_instrument
+
+        load_pass_collection_flag(factory)
+        sleep_started = _monotonic()
+        waiter.wait(sleep_s)
+        if sleep_s > 0:
+            slept_ms = int((_monotonic() - sleep_started) * 1000)
+            safe_instrument(instrument_worker_sleep, duration_ms=slept_ms)
     aria2_events.stop()
     from mediatracker.core.outbound_http import shutdown_outbound_integrations
 

@@ -95,12 +95,12 @@ def journal_original(db: Session, path: Path) -> str | None:
     library = db.scalar(select(LibraryFile).where(LibraryFile.path.in_(targets)))
     if library is not None and library.original_name:
         return library.original_name
+    from mediatracker.library.batch_journal import move_entries
+
     for moves in db.scalars(select(LibraryRename.moves)).all():
         if not isinstance(moves, list):
             continue
-        for move in moves:
-            if not isinstance(move, dict) or not move.get("original_name"):
-                continue
+        for move in move_entries(moves):
             if move.get("dest") in targets or move.get("src") in targets:
                 return str(move["original_name"])
     return None

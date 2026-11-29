@@ -12,6 +12,8 @@ from mediatracker.db.models import TaskRun
 from mediatracker.metro.cause import scrub_cause, scrub_exception_cause
 from mediatracker.metro.collection import is_collection_active, set_collection_duration
 from mediatracker.metro.graph import EDGE_BY_ID, INSTRUMENTED_PR1, NOT_INSTRUMENTED_PR1, STATIONS
+from mediatracker.metro.instrument_phase3 import UNMEASURABLE_STATIONS
+from mediatracker.metro.instrument_registry import INSTRUMENTED_STATIONS, NOT_INSTRUMENTED_STATIONS
 from mediatracker.metro.record import (
     clear_blocked,
     flush_pass_buffer,
@@ -43,6 +45,29 @@ def test_graph_edges_and_instrumented_partition():
     assert len(EDGE_BY_ID) == 72
     assert INSTRUMENTED_PR1.isdisjoint(NOT_INSTRUMENTED_PR1)
     assert len(INSTRUMENTED_PR1) + len(NOT_INSTRUMENTED_PR1) == len(STATIONS)
+
+
+def test_instrumented_station_expansion_after_pr2():
+    baseline_after_pr461 = 45
+    assert len(INSTRUMENTED_STATIONS) >= baseline_after_pr461
+    assert len(NOT_INSTRUMENTED_STATIONS) == 0
+    assert len(UNMEASURABLE_STATIONS) == 1
+    assert "DL3" in UNMEASURABLE_STATIONS
+    assert INSTRUMENTED_STATIONS.isdisjoint(NOT_INSTRUMENTED_STATIONS)
+    assert INSTRUMENTED_STATIONS.isdisjoint(UNMEASURABLE_STATIONS)
+    assert (
+        len(INSTRUMENTED_STATIONS)
+        + len(NOT_INSTRUMENTED_STATIONS)
+        + len(UNMEASURABLE_STATIONS)
+        == len(STATIONS)
+    )
+
+
+def test_worker_step_maps_to_known_stations():
+    from mediatracker.metro.instrument_extensions import WORKER_LABEL_TO_STATION
+
+    for station in WORKER_LABEL_TO_STATION.values():
+        assert station in STATIONS
 
 
 def test_collection_toggle(client, app):

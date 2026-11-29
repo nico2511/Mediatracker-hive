@@ -35,6 +35,7 @@ Index : [Réglages](reglages/README.md) — URLs du type `http://<hôte>:8080/re
 | Profils de qualité | [reglages/qualite.md](reglages/qualite.md) |
 | Sources | [reglages/sources.md](reglages/sources.md) |
 | Réglages de scan | [reglages/scan.md](reglages/scan.md) |
+| Réglages Bibliothèque | [reglages/bibliotheque.md](reglages/bibliotheque.md) |
 | Jellyfin | [reglages/jellyfin.md](reglages/jellyfin.md) |
 | Notifications | [reglages/notifications.md](reglages/notifications.md) |
 | Corbeille | [reglages/corbeille.md](reglages/corbeille.md) |

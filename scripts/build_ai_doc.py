@@ -10,7 +10,12 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DOCS = REPO_ROOT / "docs"
 
-EXCLUDE_NAMES = frozenset({"RAPPORT-DOC-UTILISATEUR.md", "README.md", "llms-full.md"})
+EXCLUDE_NAMES = frozenset({
+    "RAPPORT-DOC-UTILISATEUR.md",
+    "README.md",
+    "llms-full.md",
+    "sante-activite.md",
+})
 EXCLUDE_DIRS = frozenset({"interne", "archives", "exemples"})
 
 # Ordre logique des fichiers (tous les docs utilisateur inclus doivent y figurer).
@@ -24,6 +29,7 @@ ORDERED_REL_PATHS: tuple[str, ...] = (
     "reglages/qualite.md",
     "reglages/sources.md",
     "reglages/scan.md",
+    "reglages/bibliotheque.md",
     "reglages/jellyfin.md",
     "reglages/tmdb-catalog.md",
     "reglages/notifications.md",
@@ -35,6 +41,7 @@ ORDERED_REL_PATHS: tuple[str, ...] = (
     "reglages/maj.md",
     "reglages/jetons.md",
     "reglages/reset.md",
+    "bibliotheque.md",
     "medias.md",
     "tmdb.md",
     "jellyfin.md",

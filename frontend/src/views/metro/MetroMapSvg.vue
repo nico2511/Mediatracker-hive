@@ -2,6 +2,7 @@
 import { computed } from "vue";
 
 import { edgeCurve, LINE_BACKBONES } from "../../metro/geometry";
+import { labelTspansForStation } from "../../metro/labelTspans";
 import type { EdgeKind, MetroGraphBody, MetroGraphEdge, MetroGraphStation, MetroLevel } from "../../metro/types";
 
 const props = defineProps<{
@@ -11,6 +12,7 @@ const props = defineProps<{
   selectedStationId: string | null;
   selectedEdgeId: string | null;
   dimOthers: boolean;
+  selectedLineName: string | null;
   edgeHits: Record<string, number>;
   level1Edges: { from: string; to: string; count: number; count_label: string }[];
 }>();
@@ -28,6 +30,36 @@ const stationById = computed(() => {
   }
   return map;
 });
+
+const visibleStations = computed(() => {
+  if (props.level < 2) {
+    return [];
+  }
+  return props.graph.stations;
+});
+
+function labelTransform(station: MetroGraphStation): string | undefined {
+  const rotate = station.label_rotate ?? 0;
+  if (!rotate) {
+    return undefined;
+  }
+  return `rotate(${rotate} ${labelX(station)} ${labelY(station)})`;
+}
+
+function tickTowardLabel(station: MetroGraphStation) {
+  const lx = labelX(station);
+  const ly = labelY(station);
+  const dx = lx - station.x;
+  const dy = ly - station.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const edge = 11;
+  return {
+    x1: station.x + (dx / len) * 8,
+    y1: station.y + (dy / len) * 8,
+    x2: station.x + (dx / len) * (edge + 6),
+    y2: station.y + (dy / len) * (edge + 6),
+  };
+}
 
 function strokeForKind(kind: EdgeKind, lit: boolean): { stroke: string; width: number; dash?: string; marker?: string } {
   if (lit) {
@@ -52,19 +84,47 @@ function drawEdge(edge: MetroGraphEdge) {
     return null;
   }
   const lit = props.litEdges.includes(edge.id);
-  const attenuate = props.dimOthers && !lit && props.selectedEdgeId && props.selectedEdgeId !== edge.id;
-  const style = strokeForKind(edge.kind, lit);
+  const selected = props.selectedEdgeId === edge.id;
+  const attenuate = props.dimOthers && !lit && !selected && props.selectedEdgeId;
+  const style = strokeForKind(edge.kind, lit || selected);
+  let opacity = edge.kind === "alimente" ? 0.38 : 0.55;
+  if (selected) {
+    opacity = 1;
+  } else if (attenuate) {
+    opacity = 0.18;
+  }
   return {
     id: edge.id,
     d: edgeCurve(from, to),
     ...style,
-    opacity: attenuate ? 0.22 : edge.kind === "alimente" ? 0.38 : 0.55,
+    width: selected ? Math.max(style.width, 3.2) : style.width,
+    stroke: selected ? "#f4f1ea" : style.stroke,
+    opacity,
+    selected,
     untraceable: edge.untraceable,
     mid: { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 },
   };
 }
 
 const edges = computed(() => props.graph.edges.map(drawEdge).filter(Boolean));
+
+const backbones = computed(
+  () => props.graph.line_backbones?.length ? props.graph.line_backbones : LINE_BACKBONES,
+);
+
+function labelX(station: MetroGraphStation): number {
+  if (station.label_x != null) {
+    return station.label_x;
+  }
+  return station.x + (station.label_dx ?? 0);
+}
+
+function labelY(station: MetroGraphStation): number {
+  if (station.label_y != null) {
+    return station.label_y;
+  }
+  return station.y + (station.label_dy ?? -18);
+}
 </script>
 
 <template>
@@ -100,7 +160,7 @@ const edges = computed(() => props.graph.edges.map(drawEdge).filter(Boolean));
     </template>
     <template v-if="level >= 2">
       <polyline
-        v-for="(row, index) in LINE_BACKBONES"
+        v-for="(row, index) in backbones"
         :key="index"
         :points="row.points"
         fill="none"
@@ -123,7 +183,7 @@ const edges = computed(() => props.graph.edges.map(drawEdge).filter(Boolean));
         <text :x="graph.peer_off_plan.x" :y="graph.peer_off_plan.y + 24" text-anchor="end" fill="#9aa19a" font-size="13">Pair (hors plan)</text>
       </g>
     </template>
-    <g v-for="edge in edges" :key="edge!.id">
+    <g v-if="level >= 2" v-for="edge in edges" :key="edge!.id">
       <path
         :d="edge!.d"
         fill="none"
@@ -133,6 +193,7 @@ const edges = computed(() => props.graph.edges.map(drawEdge).filter(Boolean));
         :opacity="edge!.opacity"
         :marker-end="edge!.marker === 'lit' ? 'url(#metro-lit)' : edge!.marker === 'block' ? 'url(#metro-block)' : edge!.marker === 'arrow' ? 'url(#metro-arrow)' : undefined"
         class="metro-edge-hit"
+        :class="{ 'metro-edge--selected': edge!.selected }"
         :data-testid="`metro-edge-${edge!.id}`"
         @click.stop="emit('selectEdge', edge!.id)"
       />
@@ -143,16 +204,21 @@ const edges = computed(() => props.graph.edges.map(drawEdge).filter(Boolean));
     </g>
     <g
       v-if="level >= 2"
-      v-for="station in graph.stations"
+      v-for="station in visibleStations"
       :key="station.id"
       class="metro-station"
-      :class="{ 'metro-station--selected': selectedStationId === station.id }"
+      :class="{
+        'metro-station--selected': selectedStationId === station.id,
+        'metro-station--dimmed': dimOthers && selectedStationId && selectedStationId !== station.id,
+        'metro-station--line-focus':
+          selectedLineName && station.line === selectedLineName && selectedStationId !== station.id,
+      }"
       @click.stop="emit('selectStation', station.id)"
     >
       <circle
         :cx="station.x"
         :cy="station.y"
-        :r="station.id === 'RNG5' ? 17 : station.id === 'DL1' || station.id === 'ADB1' ? 13 : 8"
+        :r="station.id === 'RNG5' ? 17 : station.id === 'DL1' || station.id === 'ADB1' ? 13 : station.instrumented ? 7 : 5"
         fill="none"
         :stroke="station.id === selectedStationId ? '#c4b8a5' : station.color"
         :stroke-width="station.id === selectedStationId ? 3 : station.id === 'RNG5' ? 2 : 3"
@@ -166,17 +232,37 @@ const edges = computed(() => props.graph.edges.map(drawEdge).filter(Boolean));
         :stroke="station.id === 'RNG5' || station.id === 'DL1' ? '#141618' : station.color"
         stroke-width="3"
       />
+      <line
+        v-if="station.label_tick"
+        :x1="tickTowardLabel(station).x1"
+        :y1="tickTowardLabel(station).y1"
+        :x2="tickTowardLabel(station).x2"
+        :y2="tickTowardLabel(station).y2"
+        :stroke="station.color"
+        stroke-width="2.5"
+        stroke-linecap="round"
+        opacity="0.9"
+      />
       <text
-        :x="station.x + (station.label_dx ?? 0)"
-        :y="station.y + (station.label_dy ?? -18)"
+        :x="labelX(station)"
+        :y="labelY(station)"
+        :transform="labelTransform(station)"
         :text-anchor="station.label_anchor ?? 'middle'"
         fill="#e7e6e3"
-        :font-size="station.label_size ?? 12"
+        :font-size="Math.max(11, station.label_size ?? 11)"
         stroke="#16191b"
         stroke-width="4"
         paint-order="stroke"
       >
-        {{ station.label }}
+        <title>{{ station.label }}</title>
+        <tspan
+          v-for="(row, index) in labelTspansForStation(station)"
+          :key="`${station.id}-${index}`"
+          :x="labelX(station)"
+          :dy="row.dy"
+        >
+          {{ row.text }}
+        </tspan>
       </text>
     </g>
     <template v-if="level === 1">
@@ -184,6 +270,7 @@ const edges = computed(() => props.graph.edges.map(drawEdge).filter(Boolean));
         v-for="line in graph.lines"
         :key="line.name"
         class="metro-line"
+        :class="{ 'metro-line--selected': selectedLineName === line.name }"
         role="button"
         tabindex="0"
         :data-testid="`metro-line-${line.number}`"

@@ -144,11 +144,11 @@ def test_disk_card_orphan_flag_follows_verdict_not_busy_alone(client, app):
 
 
 def test_library_view_keeps_incomplete_refresh_and_apply_order():
-    source = (Path(__file__).resolve().parents[1] / "frontend" / "src" / "views" / "LibraryView.vue").read_text(
-        encoding="utf-8"
-    )
+    root = Path(__file__).resolve().parents[1]
+    source = (root / "frontend" / "src" / "views" / "library" / "useLibraryPage.ts").read_text(encoding="utf-8")
     apply = source.split("async function applyIncomplete()", 1)[1].split("async function undoIncompleteTrash", 1)[0]
     assert apply.index("incomplete.value = result") < apply.index("await analyze()")
     analyze = source.split("async function analyze()", 1)[1].split("async function refreshJellyfin", 1)[0]
     assert "loadIncomplete" in analyze
     assert analyze.index("/api/v1/library/review") < analyze.index("loadIncomplete")
+    assert 'activeTab.value === "etat"' in analyze

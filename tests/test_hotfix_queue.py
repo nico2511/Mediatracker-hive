@@ -8,7 +8,13 @@ from pathlib import Path
 
 import httpx
 from tests.conftest import csrf, link_create_json, login
-from tests.test_comet import _candidates, _DiscontinuedDebrid, _patch_candidates, _series_demo
+from tests.test_comet import (
+    _candidates,
+    _DiscontinuedDebrid,
+    _patch_candidates,
+    _redownload_episode,
+    _series_demo,
+)
 from tests.test_pipeline import FakeDebrid, FakeDownloader, _enable_debrid
 
 from mediatracker.core.pipeline import (
@@ -491,18 +497,7 @@ def test_discontinued_magnets_pause_after_three_uploads(client, app, monkeypatch
     login(client)
     _enable_debrid(app)
     media = _series_demo(client, app, order="comet")
-    link = client.post(
-        "/api/v1/links",
-        json=link_create_json(
-            media["id"],
-            "https://rapidgator.net/file/abc",
-            season=1,
-            episode=1,
-            start=True,
-        ),
-        headers=csrf(client),
-    )
-    assert link.status_code == 201, link.text
+    started = _redownload_episode(client, media["id"])
     idents = [f"{index:040x}" for index in range(1, 5)]
     _patch_candidates(monkeypatch, _candidates(*idents))
     debrid = _DiscontinuedDebrid()
@@ -518,7 +513,7 @@ def test_discontinued_magnets_pause_after_three_uploads(client, app, monkeypatch
     try:
         with caplog_cm() as messages:
             tick(db, app.state.settings, now=now, debrid=debrid, downloader=FakeDownloader())
-        row = db.get(Download, link.json()["download_id"])
+        row = db.get(Download, started["download_id"])
         assert row.state == "pending"
         assert row.next_retry_at is not None
         due = row.next_retry_at

@@ -157,8 +157,10 @@ def test_unavailable_single_hoster_fails_without_wawacity_poll(client, app, monk
     try:
         tick(db, app.state.settings, now=NOW, debrid=debrid, downloader=FakeDownloader())
         row = db.get(Download, link["download_id"])
-        assert row.state == "failed"
+        assert row.state == "pending"
+        assert row.error_code == "REDISCOVER"
+        assert row.next_retry_at is not None
         assert polls["count"] == 0
-        assert db.query(Event).filter(Event.type == "download.failed").count() == 1
+        assert db.query(Event).filter(Event.type == "download.failed").count() == 0
     finally:
         db.close()

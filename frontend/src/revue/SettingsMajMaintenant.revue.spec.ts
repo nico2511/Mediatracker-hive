@@ -56,8 +56,10 @@ async function mountMaj() {
       return next();
     }
     if (url.startsWith("/api/v1/quality-profiles")) return { profiles: [] };
+    if (url === "/api/v1/events/notifications") return { events: [] };
+    if (url === "/api/v1/webhooks") return [];
     if (url.startsWith("/api/v1/settings")) return { settings: rows.value };
-    return {};
+    return { events: [] };
   });
   const w = mount(SettingsSectionView, {
     global: { stubs: { RouterLink: true, DatabaseBackupRestore: true, DiskSpaceCard: true, SourceRank: true } },

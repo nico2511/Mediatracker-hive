@@ -151,13 +151,15 @@ describe("SettingsSectionView — statut des services", () => {
     expect(scanLabels).not.toContain("Intervalle de scan des sources (minutes)");
     expect(wrapper.text()).not.toContain("Séries en cours seulement");
     expect(wrapper.text()).not.toContain("Téléchargement automatique pour les nouveaux suivis");
-    expect(wrapper.text()).toContain("Dossier médias");
+    expect(wrapper.text()).toContain("Réglages › Bibliothèque");
+    expect(wrapper.text()).not.toContain("Dossier médias");
     await wrapper.find("form").trigger("submit.prevent");
     await flushPromises();
     expect(patchSettingsMock).toHaveBeenCalled();
     const patch = patchSettingsMock.mock.calls.at(-1)?.[0] as { values: Record<string, unknown> };
     expect(patch.values.scan_ongoing_only).toBe(true);
     expect(patch.values.scan_interval_min).toBe(120);
+    expect(patch.values.library_scan_enabled).toBeUndefined();
   });
 
   it("garde Mettre à jour maintenant indisponible sans Watchtower et affiche la notification de version", async () => {

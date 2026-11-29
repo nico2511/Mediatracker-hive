@@ -72,7 +72,7 @@ def test_auto_accept_stored_incoming_when_setting_enabled(client, settings, tmp_
         remote = "peerBacklogPlateau880060"
         cle = {"type": "movie", "tmdb_id": 880060, "version": "1080p+fr"}
         _add_remote_cherche(db, settings, ruche_id=rid, origin_remote=remote, cle=cle)
-        media = Media(type="movie", title="Œuvre locale", year=2098, tmdb_id=880060, followed=False)
+        media = Media(type="film", title="Œuvre locale", year=2098, tmdb_id=880060, followed=False)
         db.add(media)
         db.flush()
         fpath = tmp_path / "local.mkv"
@@ -111,7 +111,7 @@ def test_auto_accept_stored_incoming_after_share_grant(client, settings, tmp_pat
         remote = "peerBacklogPlateau880061"
         cle = {"type": "movie", "tmdb_id": 880061, "version": "1080p+fr"}
         _add_remote_cherche(db, settings, ruche_id=rid, origin_remote=remote, cle=cle)
-        media = Media(type="movie", title="Œuvre locale B", year=2098, tmdb_id=880061, followed=False)
+        media = Media(type="film", title="Œuvre locale B", year=2098, tmdb_id=880061, followed=False)
         db.add(media)
         db.flush()
         fpath = tmp_path / "localB.mkv"
@@ -154,7 +154,7 @@ def test_auto_accept_via_settings_patch(client):
         _add_remote_cherche(db, settings, ruche_id=rid, origin_remote=remote, cle=cle)
         from pathlib import Path
 
-        media = Media(type="movie", title="Œuvre locale C", year=2098, tmdb_id=880062, followed=False)
+        media = Media(type="film", title="Œuvre locale C", year=2098, tmdb_id=880062, followed=False)
         db.add(media)
         db.flush()
         lib = Path(settings.data_dir) / "lib"

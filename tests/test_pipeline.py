@@ -256,14 +256,15 @@ def test_host_unavailable_fails_when_nothing_else_can_be_tried(client, app):
         tick(db, app.state.settings, now=now, debrid=debrid, downloader=FakeDownloader())
         row = db.get(Download, link["download_id"])
         db.refresh(row)
-        assert row.state == "failed"
-        assert row.error_code == "LINK_HOST_UNAVAILABLE"
+        assert row.state == "pending"
+        assert row.error_code == "REDISCOVER"
+        assert row.next_retry_at is not None
         assert row.attempts == 0
     finally:
         db.close()
     listed = client.get("/api/v1/downloads").json()["items"][0]
-    assert listed["state"] == "failed"
-    assert "indisponible" in listed["error"].casefold()
+    assert listed["state"] == "pending"
+    assert listed["error_code"] == "REDISCOVER"
     raw = Path(app.state.settings.database_url.removeprefix("sqlite:///")).read_bytes()
     assert b"cdn.example" not in raw
 

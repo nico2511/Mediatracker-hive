@@ -231,6 +231,13 @@ async function goSettings() {
   gap: 0.75rem;
 }
 
+@media (min-width: 1024px) {
+  .hive-join {
+    max-width: none;
+    width: 100%;
+  }
+}
+
 .hive-join-link {
   overflow-x: auto;
   white-space: nowrap;

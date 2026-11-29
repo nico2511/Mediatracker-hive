@@ -1,7 +1,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { SETTINGS_GROUPS } from "./sections";
+import { SETTINGS_GROUPS, SETTINGS_SECTIONS } from "./sections";
 import SettingsIndexView from "./SettingsIndexView.vue";
 
 const serviceMocks = vi.hoisted(() => ({
@@ -90,7 +90,7 @@ describe("SettingsIndexView — sommaire", () => {
   it("conserve toutes les entrées de section", () => {
     const w = mount(SettingsIndexView);
     const links = w.findAll("[data-testid^=settings-index-link-]");
-    expect(links).toHaveLength(14);
+    expect(links).toHaveLength(SETTINGS_SECTIONS.length);
   });
 
   it("affiche le libellé de menu « API et jetons » pour la section jetons", () => {

@@ -113,6 +113,34 @@ def test_same_version_restart_is_silent(client, app, monkeypatch):
         assert db.query(Event).filter_by(type="system.updated").count() == 0
 
 
+def test_new_fingerprint_clears_stale_update_available(client, app, monkeypatch):
+    login(client)
+    monkeypatch.setenv("MEDIATRACKER_VERSION", "2.0.0")
+    monkeypatch.setenv("MEDIATRACKER_GIT_SHA", "1111111111111111111111111111111111111111")
+    now = datetime.now(timezone.utc)
+    with session_scope(app.state.session_factory) as db:
+        _seed_fingerprint(db, "2.0.0@1111111")
+        db.add(
+            Setting(key="system.update_available", value="true", is_secret=False, updated_at=now)
+        )
+        db.add(
+            Setting(
+                key="system.update_detail",
+                value="Mise à jour disponible avant redémarrage.",
+                is_secret=False,
+                updated_at=now,
+            )
+        )
+        db.commit()
+    monkeypatch.setenv("MEDIATRACKER_VERSION", "2.0.1")
+    monkeypatch.setenv("MEDIATRACKER_GIT_SHA", "2222222222222222222222222222222222222222")
+    with session_scope(app.state.session_factory) as db:
+        observe_installed_version(db, app.state.settings)
+    with session_scope(app.state.session_factory) as db:
+        assert db.get(Setting, "system.update_available").value == "false"
+        assert db.get(Setting, "system.update_detail").value == ""
+
+
 def test_delivery_error_does_not_raise(client, app, monkeypatch):
     login(client)
     monkeypatch.setenv("MEDIATRACKER_VERSION", "2.0.0")

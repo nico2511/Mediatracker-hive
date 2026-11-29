@@ -23,7 +23,9 @@ def test_desktop_styles_give_posters_a_definite_box():
 
     home_blocks = (ROOT / "frontend" / "src" / "components" / "HomePersonalBlocks.vue").read_text(encoding="utf-8")
     media = (ROOT / "frontend" / "src" / "views" / "MediaListView.vue").read_text(encoding="utf-8")
-    progress = home_blocks.split('class="poster-grid pc-grid pc-grid--home progress-grid"', 1)[1].split("</div>", 1)[0]
+    progress = home_blocks.split('<HomePosterGrid v-else class="progress-grid">', 1)[1].split(
+        "</HomePosterGrid>", 1
+    )[0]
     assert "PosterCard" in progress
     grid = media.split('class="poster-grid pc-grid media-library-grid"', 1)[1]
     assert "PosterCard" in grid

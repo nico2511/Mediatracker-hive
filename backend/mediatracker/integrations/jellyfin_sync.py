@@ -201,7 +201,7 @@ def apply_webhook(
         except JellyfinError:
             series_index = {}
     try:
-        return apply_watches(
+        changed = apply_watches(
             db,
             [watch],
             prefix or None,
@@ -210,6 +210,11 @@ def apply_webhook(
             path_map=path_map,
             series_index=series_index,
         )
+        from mediatracker.metro.instrument_phase3 import instrument_jf3_webhook
+        from mediatracker.metro.record import safe_instrument
+
+        safe_instrument(instrument_jf3_webhook, items=changed)
+        return changed
     finally:
         if owns and client is not None:
             client.close()

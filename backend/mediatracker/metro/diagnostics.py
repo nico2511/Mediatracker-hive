@@ -1,50 +1,10 @@
-"""Constats carte Activité : données collectées + notices structurelles (§6)."""
+"""Constats carte Activité : données collectées (sans notices code statiques)."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from mediatracker.metro.graph import STATIONS
-
-# Points connus du code — sans durée ni effectif inventé (plan §6).
-CODEBASE_NOTICES: tuple[dict[str, Any], ...] = (
-    {
-        "id": "R1",
-        "tag": "R1",
-        "tag_class": "warn",
-        "title": "Film obtenu en repli : sort du suivi",
-        "detail": "La version principale n'est plus proposée.",
-        "code": "core/pipeline/queue.py:568",
-        "station_id": "RNG5",
-    },
-    {
-        "id": "G1",
-        "tag": "G1",
-        "tag_class": "warn",
-        "title": "Catalogue Ruche resynchronisé à chaque passe",
-        "detail": "Coût qui grandit avec la bibliothèque.",
-        "code": "worker.py:112 · hive/catalog.py:750-816",
-        "station_id": "RUC2",
-    },
-    {
-        "id": "G2",
-        "tag": "G2",
-        "tag_class": "warn",
-        "title": "Base occupée",
-        "detail": "SQLite verrouillé — étape reportée.",
-        "code": "worker.py:55-58, 226-228",
-        "station_id": "SOC7",
-    },
-    {
-        "id": "A2",
-        "tag": "A2",
-        "tag_class": "warn",
-        "title": "Une seule débride à la fois",
-        "detail": "La file attend AllDebrid séquentiellement.",
-        "code": "core/pipeline/queue.py:871-889",
-        "station_id": "DL1",
-    },
-)
+from mediatracker.metro.graph import EDGES, STATIONS
 
 LINE_FOCUS_STATION: dict[str, str] = {
     "Sources": "SRC1",
@@ -61,6 +21,14 @@ LINE_FOCUS_STATION: dict[str, str] = {
     "Socle": "SOC1",
 }
 
+JOURNAL_STATION_CHECKS: tuple[tuple[str, tuple[str, ...], str], ...] = (
+    ("hive.fingerprint.started", ("RUC1",), "empreinte Hive"),
+    ("media.followed", ("SUI1",), "suivi"),
+    ("download.started", ("DL1",), "démarrage de téléchargement"),
+    ("download.queued", ("DL2",), "envoi aria2"),
+    ("library.imported", ("RNG1", "RNG5"), "import disque"),
+)
+
 
 def _station_label(station_id: str) -> str:
     meta = STATIONS.get(station_id)
@@ -72,8 +40,9 @@ def build_activity_diagnostics(
     active_blocks: list[dict[str, Any]],
     slow_stations: list[dict[str, Any]],
     station_stats: dict[str, dict[str, Any]],
+    station_pass_counts: dict[str, int],
+    event_counts: dict[str, int],
 ) -> list[dict[str, Any]]:
-    """Constats issus de task_run + notices code statiques (sans scénario fictif)."""
     dynamic: list[dict[str, Any]] = []
     seen_block: set[str] = set()
     for block in active_blocks:
@@ -133,4 +102,57 @@ def build_activity_diagnostics(
                 "station_id": station_id,
             }
         )
-    return dynamic + list(CODEBASE_NOTICES)
+
+    for event_type, stations, topic in JOURNAL_STATION_CHECKS:
+        journal_n = int(event_counts.get(event_type, 0))
+        if journal_n <= 0:
+            continue
+        if any(station_pass_counts.get(station, 0) > 0 for station in stations):
+            continue
+        station_labels = ", ".join(_station_label(station) for station in stations)
+        dynamic.append(
+            {
+                "id": f"journal-{event_type}",
+                "tag": "Journal",
+                "tag_class": "warn",
+                "title": f"{topic.capitalize()} journalisé sans station",
+                "detail": (
+                    f"{journal_n} événement(s) « {event_type} » sur la période ; "
+                    f"aucun passage sur {station_labels} ({', '.join(stations)})."
+                ),
+                "code": event_type,
+                "station_id": stations[0],
+            }
+        )
+
+    seen_upstream: set[tuple[str, str]] = set()
+    for edge in EDGES:
+        if edge.kind != "declenche":
+            continue
+        up = station_pass_counts.get(edge.origin, 0)
+        down = station_pass_counts.get(edge.dest, 0)
+        if up <= 0 or down > 0:
+            continue
+        key = (edge.origin, edge.dest)
+        if key in seen_upstream:
+            continue
+        seen_upstream.add(key)
+        origin_label = _station_label(edge.origin)
+        dest_label = _station_label(edge.dest)
+        dynamic.append(
+            {
+                "id": f"upstream-{edge.origin}-{edge.dest}",
+                "tag": "Flux",
+                "tag_class": "warn",
+                "title": f"{origin_label} → {dest_label} : amont sans aval",
+                "detail": (
+                    f"{up} passage(s) sur {edge.origin}, 0 sur {edge.dest} sur 24 h ({edge.edge_id}). "
+                    "À vérifier (l’aval peut être conditionnel)."
+                ),
+                "code": edge.edge_id,
+                "station_id": edge.origin,
+                "edge_id": edge.edge_id,
+            }
+        )
+
+    return dynamic

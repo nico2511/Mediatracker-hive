@@ -2,15 +2,28 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from typing import Any
 
 from mediatracker.metro.diagnostics import LINE_FOCUS_STATION
 from mediatracker.metro.graph import (
     EDGE_BY_ID,
+    EDGES,
     LINE_COLORS,
     STATIONS,
     UNTRACEABLE_EDGES,
     MetroEdge,
+)
+from mediatracker.metro.instrument_phase3 import UNMEASURABLE_STATIONS
+from mediatracker.metro.instrument_registry import INSTRUMENTED_STATIONS
+from mediatracker.metro.station_layout import (
+    RUCHE_RING,
+    STATION_LAYOUT,
+    VIEW_BOX,
+    build_line_backbones,
+)
+from mediatracker.metro.station_layout import (
+    STATION_LABEL_LAYOUT as LAYOUT_LABELS,
 )
 
 LineNumber = int
@@ -84,19 +97,32 @@ EDGE_STATION_ALIAS: dict[str, str] = {
     "CRB6": "CRB3",
     "BIB1": "BIB2",
     "BIB4": "BIB2",
+    "BIB5": "BIB2",
+    "BIB6": "BIB2",
     "JF3": "JF2",
+    "JF6": "JF2",
     "JF5": "JF4",
     "TMDB2": "TMDB1",
+    "TMDB4": "TMDB1",
     "NOT3": "NOT2",
+    "NOT4": "NOT2",
     "NOT5": "NOT4",
+    "NOT6": "NOT2",
     "SOC2": "SOC1",
     "SOC3": "SOC1",
+    "SOC4": "SOC1",
+    "SOC5": "SOC1",
+    "SOC6": "SOC1",
+    "CRB4": "CRB2",
+    "CRB5": "CRB2",
     "DL3": "DL2",
     "DL4": "DL2",
     "DL5": "DL1",
+    "DL6": "DL1",
     "DL7": "DL1",
     "DL8": "DL1",
     "DL9": "DL1",
+    "DL10": "DL1",
     "RNG4": "RNG1",
     "RNG6": "RNG5",
     "RNG2": "RNG1",
@@ -212,19 +238,7 @@ LEVEL1_POSITIONS: dict[str, tuple[float, float]] = {
     "Socle": (120, 80),
 }
 
-STATION_LABEL_LAYOUT: dict[str, dict[str, float | str]] = {
-    "SRC1": {"label_dy": -28, "label_size": 11.5, "label_anchor": "start", "label_dx": -4},
-    "SRC3": {"label_dy": 34, "label_size": 11.5, "label_anchor": "middle", "label_dx": 0},
-    "SRC4": {"label_dy": -28, "label_size": 11.5, "label_anchor": "end", "label_dx": 4},
-    "SUI1": {"label_dy": -22, "label_size": 11},
-    "SUI5": {"label_dy": 26, "label_size": 10},
-    "SUI3": {"label_dy": -22, "label_size": 10},
-    "SUI6": {"label_dy": 26, "label_size": 10},
-    "SUI7": {"label_dy": -22, "label_size": 10},
-    "ADB1": {"label_dy": -22, "label_size": 11},
-    "ADB2": {"label_dy": 24, "label_size": 10},
-    "ADB3": {"label_dy": -22, "label_size": 10},
-}
+STATION_LABEL_LAYOUT = LAYOUT_LABELS
 
 RNG5_MECHANISMS: tuple[dict[str, Any], ...] = (
     {
@@ -283,6 +297,75 @@ def line_number(line_name: str) -> LineNumber:
     return LINE_NUMBERS.get(line_name, 12)
 
 
+def _station_sort_key(station_id: str) -> tuple[int, str]:
+    digits = "".join(c for c in station_id if c.isdigit())
+    return (int(digits) if digits else 0, station_id)
+
+
+def build_station_interiors() -> dict[str, Any]:
+    """Mécanismes (ligne) et sorties (arêtes sortantes) pour chaque station."""
+    line_stations: dict[str, list[str]] = defaultdict(list)
+    for station_id, (line_name, _label) in STATIONS.items():
+        line_stations[line_name].append(station_id)
+    for stations in line_stations.values():
+        stations.sort(key=_station_sort_key)
+
+    outbound: dict[str, list[MetroEdge]] = defaultdict(list)
+    for edge in EDGES:
+        outbound[edge.origin].append(edge)
+    for edges in outbound.values():
+        edges.sort(key=lambda item: item.edge_id)
+
+    rng_mech_by_id = {row["id"]: row for row in RNG5_MECHANISMS}
+    rng_exit_by_edge = {row["edge_id"]: row for row in RNG5_EXITS}
+
+    interiors: dict[str, Any] = {}
+    for station_id, (line_name, _label) in STATIONS.items():
+        mechanisms: list[dict[str, Any]] = []
+        for mech_id in line_stations[line_name]:
+            _, mech_label = STATIONS[mech_id]
+            mech: dict[str, Any] = {"id": mech_id, "label": mech_label}
+            if mech_id == station_id:
+                mech["pole"] = True
+            extra = rng_mech_by_id.get(mech_id)
+            if extra:
+                if "code" in extra:
+                    mech["code"] = extra["code"]
+                if "refs" in extra:
+                    mech["refs"] = extra["refs"]
+            mechanisms.append(mech)
+
+        exits: list[dict[str, Any]] = []
+        for order, edge in enumerate(outbound.get(station_id, ()), start=1):
+            dest_meta = STATIONS.get(edge.dest)
+            dest_label = dest_meta[1] if dest_meta else edge.dest
+            dest_line = dest_meta[0] if dest_meta else "Socle"
+            exit_row: dict[str, Any] = {
+                "order": order,
+                "edge_id": edge.edge_id,
+                "dest": edge.dest,
+                "dest_label": dest_label,
+                "kind": edge.kind,
+                "line_color": LINE_COLORS.get(dest_line, "#8D8D8D"),
+            }
+            if station_id == "RNG5":
+                rng_extra = rng_exit_by_edge.get(edge.edge_id)
+                if rng_extra:
+                    for key in ("anomaly", "display_dest", "untraceable_ref"):
+                        if key in rng_extra:
+                            exit_row[key] = rng_extra[key]
+                    if "display_dest" in rng_extra:
+                        exit_row["dest_label"] = rng_extra["display_dest"]
+            exits.append(exit_row)
+
+        interiors[station_id] = {
+            "mechanisms": mechanisms,
+            "exits": exits,
+            "has_interior": True,
+        }
+    return interiors
+
+
 def visible_edge(edge_id: str) -> MetroEdge | None:
     edge = EDGE_BY_ID.get(edge_id)
     if edge is None or edge_id not in VISIBLE_EDGE_IDS:
@@ -293,58 +376,45 @@ def visible_edge(edge_id: str) -> MetroEdge | None:
 
 
 def graph_payload() -> dict[str, Any]:
+    station_interiors = build_station_interiors()
     stations = []
-    for station_id in sorted(VISIBLE_STATION_IDS, key=lambda s: (STATIONS[s][0], s)):
+    for station_id in sorted(STATIONS, key=lambda s: (STATIONS[s][0], s)):
         line_name, label = STATIONS[station_id]
-        pos = STATION_POSITIONS.get(station_id)
+        pos = STATION_LAYOUT.get(station_id)
         if pos is None:
             continue
-        label_layout = STATION_LABEL_LAYOUT.get(station_id, {})
-        stations.append(
-            {
-                "id": station_id,
-                "line": line_name,
-                "line_number": line_number(line_name),
-                "label": label,
-                "color": LINE_COLORS.get(line_name, "#8D8D8D"),
-                "x": pos[0],
-                "y": pos[1],
-                "label_dy": label_layout.get("label_dy", -18),
-                "label_size": label_layout.get("label_size", 12),
-                "label_anchor": label_layout.get("label_anchor", "middle"),
-                "label_dx": label_layout.get("label_dx", 0),
-                "instrumented": station_id in {
-                    "SRC1",
-                    "SRC8",
-                    "ADB2",
-                    "ADB3",
-                    "DL1",
-                    "RNG1",
-                    "RNG5",
-                    "RUC2",
-                    "RUC3",
-                    "JF1",
-                    "JF2",
-                    "JF4",
-                    "SUI3",
-                    "SUI4",
-                    "SUI6",
-                    "SOC1",
-                },
-            }
-        )
+        label_layout = LAYOUT_LABELS.get(station_id, {})
+        row: dict[str, Any] = {
+            "id": station_id,
+            "line": line_name,
+            "line_number": line_number(line_name),
+            "label": label,
+            "color": LINE_COLORS.get(line_name, "#8D8D8D"),
+            "x": pos[0],
+            "y": pos[1],
+            "label_dy": label_layout.get("label_dy", -18),
+            "label_size": label_layout.get("label_size", 12),
+            "label_anchor": label_layout.get("label_anchor", "middle"),
+            "label_dx": label_layout.get("label_dx", 0),
+            "instrumented": station_id in INSTRUMENTED_STATIONS,
+            "unmeasurable_reason": UNMEASURABLE_STATIONS.get(station_id),
+            "label_tick": bool(label_layout.get("label_tick", False)),
+            "label_rotate": float(label_layout.get("label_rotate", 0) or 0),
+        }
+        if label_layout.get("label_absolute"):
+            row["label_x"] = label_layout.get("label_x")
+            row["label_y"] = label_layout.get("label_y")
+        label_lines = label_layout.get("label_lines")
+        if label_lines:
+            row["label_lines"] = list(label_lines)
+        stations.append(row)
     edges = []
-    for edge_id in VISIBLE_EDGE_IDS:
-        edge = EDGE_BY_ID[edge_id]
-        origin = _map_station(edge.origin)
-        dest = _map_station(edge.dest)
-        if origin is None or dest is None:
-            continue
+    for edge in EDGES:
         edges.append(
             {
                 "id": edge.edge_id,
-                "origin": origin,
-                "dest": dest,
+                "origin": edge.origin,
+                "dest": edge.dest,
                 "kind": edge.kind,
                 "untraceable": edge.edge_id in UNTRACEABLE_EDGES,
                 "proof": EDGE_PROOFS.get(edge.edge_id),
@@ -362,9 +432,9 @@ def graph_payload() -> dict[str, Any]:
         for num, name in LINE_ORDER
     ]
     return {
-        "view_box": {"width": 1000, "height": 800},
+        "view_box": dict(VIEW_BOX),
         "station_count_total": len(STATIONS),
-        "station_count_visible": len(VISIBLE_STATION_IDS),
+        "station_count_visible": len(STATIONS),
         "edge_count_visible": len(edges),
         "untraceable_count": len(UNTRACEABLE_EDGES),
         "lines": lines,
@@ -372,9 +442,15 @@ def graph_payload() -> dict[str, Any]:
         "edges": edges,
         "level1_edges": [],
         "diagnostics": [],
-        "rng5_mechanisms": list(RNG5_MECHANISMS),
-        "rng5_exits": list(RNG5_EXITS),
-        "peer_off_plan": {"x": 890, "y": 640, "label": "Pair (hors plan)"},
-        "ruche_ring": {"cx": 800, "cy": 465, "r": 75},
+        "station_interiors": station_interiors,
+        "level2_station_ids": sorted(VISIBLE_STATION_IDS, key=lambda s: (STATIONS[s][0], s)),
+        "edge_station_alias": dict(EDGE_STATION_ALIAS),
+        "line_backbones": build_line_backbones(),
+        "peer_off_plan": {
+            "x": VIEW_BOX["width"] - 72,
+            "y": RUCHE_RING["cy"] + 140,
+            "label": "Pair (hors plan)",
+        },
+        "ruche_ring": dict(RUCHE_RING),
         "retention_days": 7,
     }

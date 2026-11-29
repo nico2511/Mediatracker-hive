@@ -124,6 +124,10 @@ def deliver_due(db: Session, settings: Settings, now: datetime | None = None, *,
         db.commit()
     else:
         db.flush()
+    from mediatracker.metro.instrument_phase3 import instrument_not3_delivery
+    from mediatracker.metro.record import safe_instrument
+
+    safe_instrument(instrument_not3_delivery, calls=sent)
     return sent
 
 

@@ -24,7 +24,7 @@ from mediatracker.core.naming import atomic_move, different_tmdb_ids, filing_fol
 from mediatracker.core.quality_profile import RESOLUTION_RANK, normalize_resolution
 from mediatracker.core.source_select import release_core, titles_match
 from mediatracker.core.storage import is_under
-from mediatracker.db.models import LibraryFile, LibraryRename, Media, TrashEntry
+from mediatracker.db.models import LibraryFile, Media, TrashEntry
 from mediatracker.library.parse import is_video, parse_release, season_number, show_key
 from mediatracker.library.release_name import retarget_path
 from mediatracker.settings_int import trash_retention_days
@@ -229,15 +229,32 @@ def apply_regroup(
     if not applied:
         return False, None, report
     logged = None
-    if journal:
-        logged = LibraryRename(created_at=moment, moves=journal)
-        db.add(logged)
-        db.flush()
+    if applied:
+        from mediatracker.library.batch_journal import (
+            create_batch,
+            file_trash_detail,
+            move_count,
+            regroup_batch_title,
+        )
+
+        renamed = len(journal)
+        trash = len(applied) - renamed
+        logged = create_batch(
+            db,
+            journal,
+            kind="regroup",
+            title=regroup_batch_title(chosen),
+            detail=file_trash_detail(renamed, trash),
+            trash_count=trash,
+            moment=moment,
+        )
     from mediatracker.core.cleanup_classify import request_classify
 
     request_classify(db)
     fresh = plan_regroup(db, movies, series, protected=protected, skip=skip)
-    return True, logged.id if logged is not None else None, fresh
+    if logged is None:
+        return True, None, fresh
+    return True, logged.id if move_count(logged.moves) > 0 else None, fresh
 
 
 def _group(bucket: _Bucket, originals: dict[str, str]) -> RegroupGroup:

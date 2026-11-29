@@ -469,14 +469,11 @@ def main() -> None:
     config_dir = Path(settings.config_dir)
     waiter = _fingerprint_waiter(config_dir, stop)
     waiter.start()
+    from mediatracker.hive.fingerprint_metro import run_fingerprint_daemon_tick_persisted
+
     while not stop.is_set():
         try:
-            db = factory()
-            try:
-                fingerprint_daemon_tick(db, settings)
-                commit_retry(db)
-            finally:
-                db.close()
+            run_fingerprint_daemon_tick_persisted(factory, settings)
         except Exception:
             logger.exception("Passage empreintes échoué.")
         sleep_db = factory()

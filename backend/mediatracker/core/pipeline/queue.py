@@ -110,6 +110,23 @@ def tick(
         from mediatracker.core.aria2_reconcile import unpause_stale_paused_handles
 
         unpause_stale_paused_handles(db, settings, downloader=downloader_client, now=moment)
+    from mediatracker.metro.record import is_pass_collection_active
+
+    active_polls = 0
+    if is_pass_collection_active():
+        from sqlalchemy import func
+
+        active_polls = int(
+            db.scalar(
+                select(func.count())
+                .select_from(Download)
+                .where(
+                    Download.state.in_(("queued", "downloading")),
+                    Download.handle.is_not(None),
+                )
+            )
+            or 0
+        )
     _poll_active(db, downloader_client, moment, settings)
     _release_stuck(db, moment, downloader_client, allow_stall=not paused and not disk_low and not held)
     db.flush()
@@ -117,7 +134,17 @@ def tick(
     _settle_obtained_siblings(db, moment, settings)
     from mediatracker.core.debrid_purge import maybe_auto_purge
 
-    maybe_auto_purge(db, settings, debrid_client, moment)
+    purge_report = maybe_auto_purge(db, settings, debrid_client, moment)
+    from mediatracker.metro.instrument_extensions import instrument_pipeline_pass_tail
+
+    safe_instrument(
+        instrument_pipeline_pass_tail,
+        paused=paused,
+        held=held,
+        disk_low=disk_low,
+        active_polls=active_polls,
+        purge_ran=purge_report is not None and not getattr(purge_report, "empty", True),
+    )
     if not paused and not disk_low and not held:
         _start_pending(
             db,
@@ -421,6 +448,10 @@ def _keep_best(
     settings: Settings,
 ) -> None:
     """The library already has this episode. Keep the better video and trash the other."""
+    from mediatracker.metro.instrument_phase3 import instrument_rng_step
+    from mediatracker.metro.record import safe_instrument
+
+    safe_instrument(instrument_rng_step, "RNG4", did_work=True, download_id=row.id)
     from mediatracker.core.profile_replacement import (
         file_incoming_for_replacement,
         replacing_proposal_for_download,
@@ -473,6 +504,11 @@ def _keep_best(
         _fail(db, row, "FILE_MISSING", "Fichier téléchargé introuvable.", now)
         return
     _finish_download(db, row, item, media, kept, source, now, settings, store_release=replaced)
+    if replaced:
+        from mediatracker.metro.instrument_phase3 import instrument_corbeille
+        from mediatracker.metro.record import safe_instrument
+
+        safe_instrument(instrument_corbeille, "CRB6", did_work=True, trigger="event")
     _record_hive_received_fingerprint(db, settings, row, item, kept, now)
 
 
@@ -532,6 +568,10 @@ def _record_hive_received_fingerprint(
     if not catalog_sha:
         return
     record_catalog_fingerprint_for_local_file(db, item, dest, sha256_hex=catalog_sha, now=now)
+    from mediatracker.metro.instrument_phase3 import instrument_hive_station
+    from mediatracker.metro.record import safe_instrument
+
+    safe_instrument(instrument_hive_station, "RUC1", did_work=True, trigger="event")
 
 
 def _finalize_download_row(
@@ -752,6 +792,10 @@ def _trash_video(
     )
     db.add(entry)
     db.flush()
+    from mediatracker.metro.instrument_phase3 import instrument_corbeille
+    from mediatracker.metro.record import safe_instrument
+
+    safe_instrument(instrument_corbeille, "CRB3", did_work=True, trigger="event")
     notify_cleanup_done(db, media, "episode", item.season, [entry], now, reason="duplicate")
     library = _library_row(db, Path(original))
     if library is not None:
@@ -808,9 +852,17 @@ def _import_one(db: Session, row: Download, now: datetime, settings: Settings) -
         if code:
             _fail(db, row, code, message, now)
             return
+        from mediatracker.metro.instrument_phase3 import instrument_rng_step
+        from mediatracker.metro.record import safe_instrument
+
+        safe_instrument(instrument_rng_step, "RNG2", did_work=True, download_id=row.id)
     from mediatracker.core.filing_integrity import block_if_suspect
 
     if block_if_suspect(db, row, item, media, source, now):
+        from mediatracker.metro.instrument_phase3 import instrument_rng_step
+        from mediatracker.metro.record import safe_instrument
+
+        safe_instrument(instrument_rng_step, "RNG3", did_work=True, download_id=row.id)
         return
     if source.suffix.lower() not in VIDEO_EXT:
         _fail(db, row, "UNSUPPORTED_FILE", "Extension non prise en charge pour Jellyfin.", now)
@@ -907,6 +959,10 @@ def _start_pending(
     known, blocked = load_known_files(debrid)
     if blocked:
         _block_queue(db, debrid_row, now)
+        from mediatracker.metro.instrument_phase3 import instrument_dl6_queue_blocked
+        from mediatracker.metro.record import safe_instrument
+
+        safe_instrument(instrument_dl6_queue_blocked, blocked=True)
         return
     started = 0
     for row in pending:
@@ -1028,11 +1084,15 @@ def _begin(
             settings,
             effective_known,
         )
+        if manual_outcome == "blocked":
+            return "waiting"
         if isinstance(manual_outcome, str):
             return manual_outcome
         if manual_outcome is not None:
             found = manual_outcome
             reset_source_rounds(row)
+        if row.state == "failed":
+            return "waiting"
         if found is None:
             page_outcome = _from_manual_source_page(
                 db,

@@ -7,20 +7,19 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from mediatracker.db.models import TaskRun
+from mediatracker.db.models import Event, TaskRun
 from mediatracker.metro.collection import collection_status
 from mediatracker.metro.detail import (
+    build_all_exit_stats,
     build_edge_details,
     level1_interline_counts,
-    rng5_exit_stats,
     station_outbound,
 )
 from mediatracker.metro.diagnostics import build_activity_diagnostics
-from mediatracker.metro.graph import UNTRACEABLE_EDGES
-from mediatracker.metro.ui_graph import VISIBLE_EDGE_IDS, VISIBLE_STATION_IDS
+from mediatracker.metro.graph import EDGE_BY_ID, STATIONS, UNTRACEABLE_EDGES
 
 FROZEN_SECONDS = 120
 SLOW_RATIO = 3.0
@@ -103,15 +102,20 @@ def activity_summary(db: Session, *, hours: float = 24.0) -> dict[str, Any]:
             }
         )
 
-    # Pass durations by station (24h)
+    # Passes and durations by station (24h) — toutes les occurrences comptent ; médiane sur durée > 0 seulement
+    station_pass_counts: dict[str, int] = {}
+    passes_without_duration: dict[str, int] = {}
     station_durations: dict[str, list[int]] = {}
     edge_hits: dict[str, int] = {}
     sequence_last_pass: dict[str, tuple[datetime, str | None, str | None]] = {}
 
     for row in rows:
+        station_pass_counts[row.station] = station_pass_counts.get(row.station, 0) + 1
         if row.duration_ms and row.duration_ms > 0:
             station_durations.setdefault(row.station, []).append(int(row.duration_ms))
-        if row.edge_id and row.edge_id in VISIBLE_EDGE_IDS:
+        else:
+            passes_without_duration[row.station] = passes_without_duration.get(row.station, 0) + 1
+        if row.edge_id and row.edge_id in EDGE_BY_ID:
             edge_hits[row.edge_id] = edge_hits.get(row.edge_id, 0) + 1
         if row.sequence_id:
             prev = sequence_last_pass.get(row.sequence_id)
@@ -124,11 +128,11 @@ def activity_summary(db: Session, *, hours: float = 24.0) -> dict[str, Any]:
 
     slow_stations: list[dict[str, Any]] = []
     station_stats: dict[str, dict[str, Any]] = {}
-    for station_id in VISIBLE_STATION_IDS:
+    for station_id in STATIONS:
         durs = station_durations.get(station_id, [])
         median_24 = _median_ms(durs)
         ref_7d = _percentile_7d_median(db, station_id, now)
-        count = len(durs)
+        count = station_pass_counts.get(station_id, 0)
         last_row = next((r for r in rows if r.station == station_id), None)
         frozen = False
         if last_row and last_row.outcome == "blocked":
@@ -161,7 +165,7 @@ def activity_summary(db: Session, *, hours: float = 24.0) -> dict[str, Any]:
     lit_edges: list[str] = []
     lit_pass: str | None = None
     for row in rows:
-        if row.edge_id and row.edge_id in VISIBLE_EDGE_IDS and lit_pass is None:
+        if row.edge_id and row.edge_id in EDGE_BY_ID and lit_pass is None:
             lit_pass = row.edge_id
             lit_edges.append(row.edge_id)
             break
@@ -170,24 +174,30 @@ def activity_summary(db: Session, *, hours: float = 24.0) -> dict[str, Any]:
         if eid and eid not in lit_edges:
             lit_edges.append(eid)
 
-    # Anomalies: diagnostic codes présents dans les causes (compte simple)
-    anomaly_count = min(3, len([b for b in active_blocks]) + len(slow_stations))
+    event_counts = {
+        str(event_type): int(total or 0)
+        for event_type, total in db.execute(
+            select(Event.type, func.sum(Event.repeat_count)).where(Event.ts >= since).group_by(Event.type)
+        ).all()
+    }
 
     level1_edges = level1_interline_counts(rows, edge_hits)
     edge_details = build_edge_details(rows, edge_hits, since=since, until=now, lit_edges=lit_edges)
     station_details: dict[str, Any] = {}
-    for station_id in ("RNG5", "ADB1", "DL1"):
-        if station_id in VISIBLE_STATION_IDS:
-            station_details[station_id] = {
-                "outbound": station_outbound(rows, station_id, edge_hits, lit_edges=lit_edges),
-            }
+    for station_id in STATIONS:
+        station_details[station_id] = {
+            "outbound": station_outbound(rows, station_id, edge_hits, lit_edges=lit_edges),
+        }
 
     diagnostics = build_activity_diagnostics(
         active_blocks=active_blocks,
         slow_stations=slow_stations,
         station_stats=station_stats,
+        station_pass_counts=station_pass_counts,
+        event_counts=event_counts,
     )
-    exit_stats = rng5_exit_stats(rows, edge_hits)
+    anomaly_count = len(diagnostics)
+    exit_stats = build_all_exit_stats(rows, edge_hits)
 
     return {
         "hours": hours,
@@ -215,7 +225,7 @@ def activity_summary(db: Session, *, hours: float = 24.0) -> dict[str, Any]:
         "edge_details": edge_details,
         "station_details": station_details,
         "diagnostics": diagnostics,
-        "rng5_exit_stats": exit_stats,
+        "exit_stats": exit_stats,
         "thresholds": {
             "slow_ratio": SLOW_RATIO,
             "slow_min_ms": SLOW_MIN_MS,

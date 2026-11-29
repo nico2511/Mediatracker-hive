@@ -7,6 +7,7 @@ import LibraryImportHistoryView from "./views/LibraryImportHistoryView.vue";
 import LibraryView from "./views/LibraryView.vue";
 import FollowView from "./views/FollowView.vue";
 import HealthMetroCorrespondenceView from "./views/HealthMetroCorrespondenceView.vue";
+import HealthMetroInteriorView from "./views/HealthMetroInteriorView.vue";
 import HealthMetroStationView from "./views/HealthMetroStationView.vue";
 import HealthView from "./views/HealthView.vue";
 import LoginView from "./views/LoginView.vue";
@@ -77,6 +78,7 @@ const router = createRouter({
           children: [
             { path: "", name: "settings-index", component: SettingsIndexView },
             { path: "hive", name: "settings-hive", component: SettingsHiveSection },
+            { path: "bibliotheque", name: "settings-bibliotheque", component: () => import("./views/settings/SettingsBibliothequeSection.vue") },
             { path: "sources", name: "settings-sources", component: SettingsSourcesSection },
             { path: "comet", redirect: "/reglages/sources" },
             { path: "nettoyage", redirect: "/reglages/corbeille" },
@@ -94,6 +96,11 @@ const router = createRouter({
           path: "sante/station/:stationId",
           name: "health-metro-station",
           component: HealthMetroStationView,
+        },
+        {
+          path: "sante/interieur/:stationId",
+          name: "health-metro-interior",
+          component: HealthMetroInteriorView,
         },
       ],
     },

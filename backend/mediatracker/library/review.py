@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from mediatracker.core.library_plan import LibraryPlanError, _rollback_paths, list_folders, preview_empty_folders
 from mediatracker.core.naming import atomic_move, different_tmdb_ids
 from mediatracker.core.source_select import titles_match
-from mediatracker.db.models import JellyfinLibraryItem, LibraryFile, LibraryRename, Media
+from mediatracker.db.models import JellyfinLibraryItem, LibraryFile, Media
 from mediatracker.library.audit import AuditFile, _sidecars, audit_library, duplicate_copies
 from mediatracker.library.parse import is_video, normalize_title, parse_release
 
@@ -207,9 +207,17 @@ def apply_merge(
         raise LibraryPlanError("Déplacement impossible.") from exc
     if not applied:
         return False, None, pending
-    logged = LibraryRename(created_at=datetime.now(timezone.utc), moves=applied)
-    db.add(logged)
-    db.flush()
+    from mediatracker.library.batch_journal import create_batch
+
+    year = f" ({group.year})" if group.year else ""
+    logged = create_batch(
+        db,
+        applied,
+        kind="merge",
+        title=f"{group.title}{year}",
+        detail=f"{len(applied)} fichier{'s' if len(applied) != 1 else ''} déplacé{'s' if len(applied) != 1 else ''}",
+        moment=datetime.now(timezone.utc),
+    )
     from mediatracker.core.cleanup_classify import request_classify
 
     request_classify(db)

@@ -1597,7 +1597,7 @@ def update_media(
     elif unfollowing:
         from mediatracker.core.follow import unfollow
 
-        unfollow(db, row, reason="user", settings=request.app.state.settings, moment=moment, emit_event=False)
+        unfollow(db, row, reason="user", settings=request.app.state.settings, moment=moment)
     if pausing:
         row.catch_up_pending = False
     elif turning_auto or (resuming and row.new_episode_policy == "auto"):
@@ -2353,7 +2353,7 @@ def bind_media_folder(
     if kind != media.type:
         raise Problem(422, "Bibliothèque", "Le dossier n'est pas du même type que la fiche.")
     try:
-        renamed, bound, attached = bind_library_folder(
+        renamed, bound, attached, _rename_id = bind_library_folder(
             db,
             settings,
             folder,

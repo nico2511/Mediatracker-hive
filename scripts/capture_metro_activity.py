@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -22,6 +23,12 @@ from mediatracker.config import Settings  # noqa: E402
 from mediatracker.db.migrate import run_migrations  # noqa: E402
 from mediatracker.db.models import Setting  # noqa: E402
 from mediatracker.metro.collection import set_collection_duration  # noqa: E402
+from mediatracker.metro.graph import STATIONS  # noqa: E402
+from mediatracker.metro.instrument_phase3 import UNMEASURABLE_STATIONS  # noqa: E402
+from mediatracker.metro.instrument_registry import (  # noqa: E402
+    INSTRUMENTED_STATIONS,
+    NOT_INSTRUMENTED_STATIONS,
+)
 from mediatracker.metro.record import (  # noqa: E402
     flush_pass_buffer,
     load_pass_collection_flag,
@@ -30,6 +37,8 @@ from mediatracker.metro.record import (  # noqa: E402
 )
 
 ARTIFACTS = Path("/opt/cursor/artifacts")
+OUT_COUNTS = ARTIFACTS / "metro-graph-counts.json"
+OUT_INSTRUMENTATION = ARTIFACTS / "metro-instrumentation-counts.json"
 NOW = datetime.now(timezone.utc)
 DEFAULT_ADMIN = "Choix-Solide-42!"
 DEFAULT_SECRET = "capture-metro-local-secret-key-32c"
@@ -51,8 +60,9 @@ def _seed_metro(factory) -> None:
         ("RNG5", "C16", "ok", 1200, "download:701"),
         ("ADB1", "C06", "blocked", 900, "download:702"),
         ("DL1", "C06", "ok", 400, "download:703"),
-        ("JF4", "C49", "ok", 800, "download:704"),
-        ("TMDB3", "C02", "ok", 500, "download:705"),
+        ("SRC3", "C25", "ok", 600, "download:704"),
+        ("TMDB3", "C64", "ok", 500, "download:705"),
+        ("JF2", "C55", "ok", 800, "download:706"),
     )
     for index, (station, edge_id, outcome, duration_ms, subject_ref) in enumerate(samples):
         started = NOW - timedelta(hours=23 - index * 3)
@@ -104,6 +114,25 @@ def main() -> None:
     subprocess.run(["npm", "run", "build"], cwd=ROOT / "frontend", check=True)
     app = create_app(settings)
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
+    baseline_instrumented = 45
+    OUT_INSTRUMENTATION.write_text(
+        json.dumps(
+            {
+                "total_stations": len(STATIONS),
+                "before_pr461_merged": {
+                    "instrumented": baseline_instrumented,
+                    "not_instrumented": len(STATIONS) - baseline_instrumented,
+                },
+                "after_phase3": {
+                    "instrumented": len(INSTRUMENTED_STATIONS),
+                    "not_instrumented": len(NOT_INSTRUMENTED_STATIONS),
+                    "unmeasurable": dict(UNMEASURABLE_STATIONS),
+                },
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
     backend_port = int(os.environ.get("MEDIATRACKER_CAPTURE_PORT", "8101"))
 
     def _serve() -> None:
@@ -129,41 +158,97 @@ def main() -> None:
             page.goto(f"{base}/sante", wait_until="domcontentloaded")
             page.get_by_test_id("health-tab-activite").click()
             page.wait_for_selector("[data-testid='health-activity']", timeout=15000)
-            page.wait_for_timeout(1200)
+            page.wait_for_timeout(600)
 
-        page = browser.new_page()
-        login(page, 1440)
-        page.get_by_test_id("metro-level-1").click()
-        page.wait_for_timeout(500)
-        page.screenshot(path=str(ARTIFACTS / "metro-niveau1-1440.png"), full_page=True)
         def open_metro(page, path_query: str):
             page.goto(f"{base}/sante{path_query}", wait_until="domcontentloaded")
             page.get_by_test_id("health-tab-activite").click()
             page.wait_for_selector("[data-testid='health-activity']", timeout=15000)
             page.wait_for_timeout(600)
 
-        open_metro(page, "?niveau=2")
-        page.wait_for_selector("[data-testid='metro-station-panel']", timeout=15000)
-        page.wait_for_timeout(300)
-        page.screenshot(path=str(ARTIFACTS / "metro-niveau2-1440.png"), full_page=True)
-        open_metro(page, "?niveau=2&edge=C06")
-        page.wait_for_selector("[data-testid='metro-edge-panel']", timeout=15000)
-        page.wait_for_timeout(300)
-        page.screenshot(path=str(ARTIFACTS / "metro-correspondance-1440.png"), full_page=True)
+        def graph_counts(page) -> dict[str, int]:
+            return page.evaluate(
+                """async () => {
+                  const res = await fetch('/api/v1/metro/graph', { credentials: 'include' });
+                  const body = await res.json();
+                  return {
+                    stations: (body.stations || []).length,
+                    edges: (body.edges || []).length,
+                    station_count_visible: body.station_count_visible,
+                    edge_count_visible: body.edge_count_visible,
+                  };
+                }"""
+            )
+
+        page = browser.new_page()
+        login(page, 1440)
+        counts = graph_counts(page)
+        counts["before_pr_subset"] = {"stations": 33, "edges": 36}
+        OUT_COUNTS.write_text(json.dumps(counts, indent=2), encoding="utf-8")
+
         open_metro(page, "?niveau=2&station=DL1")
-        page.wait_for_selector("[data-testid='metro-station-panel']", timeout=15000)
-        page.wait_for_timeout(300)
-        page.screenshot(path=str(ARTIFACTS / "metro-station-paneau-1440.png"), full_page=True)
-        open_metro(page, "?niveau=3")
-        page.get_by_test_id("metro-level-3").click()
-        page.wait_for_timeout(600)
+        page.wait_for_timeout(700)
+        page.locator("[data-testid='metro-plan-scroll']").screenshot(
+            path=str(ARTIFACTS / "metro-niveau2-1440-default.png")
+        )
+
+        def _scroll_to_station(station_id: str) -> None:
+            page.evaluate(
+                """async (stationId) => {
+                  const res = await fetch('/api/v1/metro/graph', { credentials: 'include' });
+                  const body = await res.json();
+                  const st = (body.stations || []).find((row) => row.id === stationId);
+                  const el = document.querySelector('[data-testid="metro-plan-scroll"]');
+                  if (!st || !el) return;
+                  const zoomEl = document.querySelector('[data-testid="map-zoom-level"]');
+                  const zoom = zoomEl ? Number(zoomEl.textContent) || 1 : 1;
+                  el.scrollLeft = st.x * zoom - el.clientWidth / 2;
+                  el.scrollTop = st.y * zoom - el.clientHeight / 2 + 36;
+                }""",
+                station_id,
+            )
+
+        _scroll_to_station("RNG1")
+        page.wait_for_timeout(400)
+        page.locator("[data-testid='metro-plan-scroll']").screenshot(
+            path=str(ARTIFACTS / "metro-niveau2-1440-dense.png")
+        )
+        _scroll_to_station("RUC2")
+        page.wait_for_timeout(400)
+        page.locator("[data-testid='metro-plan-scroll']").screenshot(
+            path=str(ARTIFACTS / "metro-niveau2-1440-ruche.png")
+        )
+        page.get_by_role("button", name="Ajuster").click()
+        page.wait_for_timeout(400)
+        page.locator("[data-testid='metro-plan-scroll']").screenshot(
+            path=str(ARTIFACTS / "metro-niveau2-1440-ajuster.png")
+        )
+        # Compat PR : vue pleine page ajustée
+        page.screenshot(path=str(ARTIFACTS / "metro-niveau2-1440.png"), full_page=True)
+
+        for station_id, filename in (
+            ("DL1", "metro-interieur-dl1-1440.png"),
+            ("SRC3", "metro-interieur-src3-1440.png"),
+            ("TMDB3", "metro-interieur-tmdb3-1440.png"),
+        ):
+            open_metro(page, f"?niveau=3&station={station_id}")
+            page.wait_for_timeout(500)
+            page.screenshot(path=str(ARTIFACTS / filename), full_page=True)
+
+        open_metro(page, "?niveau=3&station=RNG5")
+        page.wait_for_timeout(500)
         page.screenshot(path=str(ARTIFACTS / "metro-niveau3-1440.png"), full_page=True)
 
         mobile = browser.new_page()
         login(mobile, 390)
-        mobile.screenshot(path=str(ARTIFACTS / "metro-accordeons-390.png"), full_page=True)
-        mobile.goto(f"{base}/sante/station/RNG5", wait_until="domcontentloaded")
-        mobile.wait_for_timeout(1000)
+        open_metro(mobile, "?niveau=2")
+        mobile.wait_for_timeout(500)
+        mobile.screenshot(path=str(ARTIFACTS / "metro-niveau2-390.png"), full_page=True)
+        mobile.goto(f"{base}/sante/interieur/SRC3", wait_until="domcontentloaded")
+        mobile.wait_for_timeout(800)
+        mobile.screenshot(path=str(ARTIFACTS / "metro-interieur-src3-390.png"), full_page=True)
+        mobile.goto(f"{base}/sante/station/DL1", wait_until="domcontentloaded")
+        mobile.wait_for_timeout(800)
         mobile.screenshot(path=str(ARTIFACTS / "metro-station-390.png"), full_page=True)
         browser.close()
 

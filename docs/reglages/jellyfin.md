@@ -11,7 +11,7 @@ Guide détaillé (webhook, chemins Docker, dépannage) : [../jellyfin.md](../jel
 - **Utilisateur Jellyfin** : compte dont l’état « vu » est synchronisé avec MediaTracker (liste chargée depuis le serveur).
 - **Correspondance des chemins** (`jellyfin_path_map`) : paires `préfixe_côté_Jellyfin=chemin_MediaTracker`, séparées par `;`.
 - **Ancien préfixe** (`jellyfin_path_prefix`) : repli si la correspondance ne couvre pas un chemin.
-- **Renommage automatique** (`jellyfin_auto_rename`) : désactivé par défaut.
+- **Renommage automatique** (`jellyfin_auto_rename`) : réglé dans [Réglages Bibliothèque](bibliotheque.md), désactivé par défaut.
 - **Pousser un vu manuel** (`jellyfin_push_watched`) : désactivé par défaut ; un vu posé à la main n’est pas effacé par la synchro entrante.
 - **Synchro « vu » (minutes)** (`jellyfin_poll_interval_min`) : passage périodique ; le **webhook** met à jour plus vite s’il est configuré.
 - **Webhook** : URL et jeton affichés pour le plugin Jellyfin (en-tête `X-MediaTracker-Token` prioritaire sur `?token=`).

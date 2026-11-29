@@ -134,29 +134,28 @@ def test_migration_head_restores_uq_media_item_slot(tmp_path):
 
 
 def test_migration_0084_skips_index_when_duplicate_slots(tmp_path, caplog):
-    from sqlalchemy.orm import Session
-
-    from mediatracker.db.models import Media, MediaItem
+    from sqlalchemy import text
 
     url = f"sqlite:///{tmp_path / 'dup.db'}"
     config = make_config(url)
     command.upgrade(config, "0082_profile_replacement_proposal")
     engine = create_engine(url)
-    with Session(engine) as db:
-        media = Media(type="series", title="Série fictive", year=2020)
-        db.add(media)
-        db.flush()
-        for title in ("E1", "E1 bis"):
-            db.add(
-                MediaItem(
-                    media_id=media.id,
-                    season=1,
-                    episode=1,
-                    title=title,
-                    state="missing",
-                )
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO media (type, title, year, created_at) "
+                "VALUES ('series', 'Série fictive', 2020, datetime('now'))"
             )
-        db.commit()
+        )
+        media_id = conn.execute(text("SELECT last_insert_rowid()")).scalar_one()
+        for title in ("E1", "E1 bis"):
+            conn.execute(
+                text(
+                    "INSERT INTO media_item (media_id, season, episode, title, state) "
+                    "VALUES (:media_id, 1, 1, :title, 'missing')"
+                ),
+                {"media_id": media_id, "title": title},
+            )
     engine.dispose()
     caplog.set_level(logging.WARNING)
     command.upgrade(config, "head")

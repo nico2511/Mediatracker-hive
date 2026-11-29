@@ -29,6 +29,14 @@ flowchart LR
 
 Page **Téléchargements** : file des jobs, progression aria2, actions d’annulation / relance selon l’état.
 
+### Tours de sources sans résultat
+
+Quand un passage sur toutes les sources activées ne produit aucun lien utilisable (profil, liens morts, sources vides), le job reste visible en **En attente** avec le code `REDISCOVER` et le libellé « Nouvelle recherche planifiée. ». Les délais entre deux tours complets sont **5 min**, **30 min**, **2 h**, **12 h**, puis **24 h** indéfiniment.
+
+À la **mise à jour**, les téléchargements déjà en recherche planifiée n’ont pas d’horodatage de départ : le premier tour vide **après** la mise à jour enregistre la date de début (champ interne `finished_at` tant que le job reste en attente). Le délai de **7 jours** ne commence qu’à partir de cette date — pas depuis la création du job.
+
+Si **aucun lien** n’a été obtenu **7 jours** après ce premier tour vide, le job passe en **En erreur** (`SOURCE_SEARCH_EXHAUSTED`), avec notification comme pour tout échec définitif. Une fois en erreur, l’interface propose **Réessayer ce lot** pour repartir sur les sources configurées. Tant que le job est encore en attente avec une recherche planifiée, **Forcer la recherche** relance tout de suite et remet le compteur de tours à zéro.
+
 ## Proposition de version principale
 
 Si un fichier local vient d’un **profil de repli**, un contrôle source ordinaire peut constater qu’une version du **profil principal** est déjà référencée (cache de liens ou catalogue Hive), sans recherche réseau dédiée. La fiche média affiche un bandeau **Remplacer** / **Ignorer**. Le remplacement réutilise la file téléchargement (`forced`) ; l’ancien fichier n’est envoyé à la corbeille qu’après rangement réussi du nouveau. Voir [Profils de qualité — Remplacement proposé](reglages/qualite.md#remplacement-proposé-repli--principal).

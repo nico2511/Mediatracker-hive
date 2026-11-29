@@ -684,7 +684,6 @@ async function confirmReset() {
 
 <style scoped>
 .settings-hive {
-  max-width: 52rem;
   gap: 1.15rem;
   padding-bottom: 1.5rem;
 }

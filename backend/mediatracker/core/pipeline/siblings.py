@@ -84,6 +84,10 @@ def _settle_obtained_siblings(db: Session, now: datetime, settings: Settings) ->
     item_ids = stale_ids | dirty_ids
     if not item_ids:
         return
+    from mediatracker.metro.instrument_phase3 import instrument_rng_step
+    from mediatracker.metro.record import safe_instrument
+
+    safe_instrument(instrument_rng_step, "RNG6", did_work=True)
     rows = list(db.scalars(select(Download).where(Download.media_item_id.in_(item_ids))).all())
     by_item: dict[int, list[Download]] = {}
     for row in rows:

@@ -27,6 +27,9 @@ const activeSlug = computed(() => {
   if (route.name === "settings-sources") {
     return "sources";
   }
+  if (route.name === "settings-bibliotheque") {
+    return "bibliotheque";
+  }
   const raw = route.params.section;
   return typeof raw === "string" ? raw : "";
 });

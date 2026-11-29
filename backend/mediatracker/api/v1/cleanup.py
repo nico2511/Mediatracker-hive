@@ -250,6 +250,10 @@ def restore_trash(
     except CleanupError as exc:
         db.rollback()
         raise _guard(exc) from exc
+    from mediatracker.metro.instrument_phase3 import instrument_corbeille
+    from mediatracker.metro.record import safe_instrument
+
+    safe_instrument(instrument_corbeille, "CRB5", did_work=True, trigger="event")
     return _out(entry)
 
 
@@ -266,6 +270,10 @@ def purge_trash(
     except CleanupError as exc:
         db.rollback()
         raise _guard(exc) from exc
+    from mediatracker.metro.instrument_phase3 import instrument_corbeille
+    from mediatracker.metro.record import safe_instrument
+
+    safe_instrument(instrument_corbeille, "CRB4", did_work=True, trigger="event")
     return _out(entry)
 
 

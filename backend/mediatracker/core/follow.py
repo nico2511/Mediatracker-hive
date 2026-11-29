@@ -287,10 +287,18 @@ def _follow_folder_existing(db: Session, media: Media) -> tuple[Media, list[Medi
 
 def _follow_patch(db: Session, media: Media, *, moment: datetime) -> tuple[Media, list[MediaItem]]:
     """PATCH sets followed=true; catch-up when policy is auto."""
+    was_followed = media.followed
     media.followed = True
     if media.new_episode_policy == "auto" and not media.on_hold:
         media.catch_up_pending = True
         media.next_source_poll_at = moment
+    if not was_followed:
+        record_event(
+            db,
+            "media.followed",
+            media_id=media.id,
+            payload={"title": media.title, "tmdb_id": media.tmdb_id},
+        )
     return media, []
 
 
@@ -448,6 +456,10 @@ def unfollow(
                 if iid is not None:
                     clear_cherche_miss_prompt(db, int(iid))
                     clear_cherche_retract(db, int(iid))
+    from mediatracker.metro.instrument_extensions import instrument_sui2_unfollow
+    from mediatracker.metro.record import safe_instrument
+
+    safe_instrument(instrument_sui2_unfollow, media_id=int(media.id))
     return True
 
 

@@ -141,7 +141,7 @@ export function useLibraryVerifyAll(onFinished?: () => void) {
     if (starting.value) {
       return "Démarrage…";
     }
-    return "Tout vérifier";
+    return "Réparer toutes les fiches";
   });
 
   const buttonDisabled = computed(() => running.value || starting.value);

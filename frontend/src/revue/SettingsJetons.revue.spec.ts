@@ -46,9 +46,11 @@ async function mountSection(slug: string) {
   apiMock.mockReset();
   apiMock.mockImplementation(async (url: string) => {
     if (url === "/api/v1/ha/update") return haUpdateResponse();
+    if (url === "/api/v1/events/notifications") return { events: [] };
+    if (url === "/api/v1/webhooks") return [];
     if (url.startsWith("/api/v1/quality-profiles")) return { profiles: [] };
     if (url === "/api/v1/tokens") return { items: [] };
-    return {};
+    return { events: [] };
   });
   const w = mount(SettingsSectionView, {
     global: { stubs: { RouterLink: true, DatabaseBackupRestore: true, DiskSpaceCard: true, SourceRank: true } },

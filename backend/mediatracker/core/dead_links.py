@@ -102,6 +102,7 @@ def maybe_reverify_dead_links(
         return False
     by_url = {row.url: row for row in rows}
     revived = 0
+    verified = False
     for offset in range(0, len(urls), BATCH_SIZE):
         chunk = urls[offset : offset + BATCH_SIZE]
         try:
@@ -110,6 +111,7 @@ def maybe_reverify_dead_links(
             logger.info("Revérification des liens morts ignorée (%s).", exc.code)
             _schedule_recheck(db, moment + timedelta(hours=6))
             return False
+        verified = True
         for info in infos:
             row = by_url.get(info.link)
             if row is None:
@@ -122,7 +124,7 @@ def maybe_reverify_dead_links(
     if revived:
         logger.info("Revérification AllDebrid : %s lien(s) de nouveau en ligne.", revived)
     _schedule_recheck(db, moment)
-    return revived > 0
+    return verified
 
 
 def _recheck_due(db: Session, now: datetime) -> bool:

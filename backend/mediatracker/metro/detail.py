@@ -8,8 +8,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from mediatracker.db.models import TaskRun
-from mediatracker.metro.graph import EDGE_BY_ID, STATIONS
-from mediatracker.metro.ui_graph import CORRESPONDENCE_CASCADE, RNG5_EXITS, VISIBLE_EDGE_IDS
+from mediatracker.metro.graph import EDGE_BY_ID, EDGES, STATIONS, UNTRACEABLE_EDGES
+from mediatracker.metro.ui_graph import CORRESPONDENCE_CASCADE
 
 
 def _aware(moment: datetime) -> datetime:
@@ -85,22 +85,38 @@ def _bucket_counts(
     return out
 
 
-def rng5_exit_stats(rows: list[TaskRun], edge_hits: dict[str, int]) -> dict[str, dict[str, Any]]:
-    """Passages / 24 h et médiane par arête de sortie Finalisation (RNG5)."""
+def _edge_pass_median(rows: list[TaskRun], edge_id: str) -> int | None:
+    durations = [
+        int(r.duration_ms)
+        for r in rows
+        if r.edge_id == edge_id and r.duration_ms and r.duration_ms > 0
+    ]
+    return int(statistics.median(durations)) if durations else None
+
+
+def station_exit_stats(
+    rows: list[TaskRun],
+    edge_hits: dict[str, int],
+    station_id: str,
+) -> dict[str, dict[str, Any]]:
+    """Passages / 24 h et médiane par arête sortante d'une station."""
     out: dict[str, dict[str, Any]] = {}
-    for exit_row in RNG5_EXITS:
-        edge_id = exit_row["edge_id"]
-        durations = [
-            int(r.duration_ms)
-            for r in rows
-            if r.edge_id == edge_id and r.duration_ms and r.duration_ms > 0
-        ]
-        median_ms = int(statistics.median(durations)) if durations else None
+    for edge in EDGES:
+        if edge.origin != station_id:
+            continue
+        edge_id = edge.edge_id
         out[edge_id] = {
             "passes_24h": edge_hits.get(edge_id, 0),
-            "median_ms": median_ms,
+            "median_ms": _edge_pass_median(rows, edge_id),
         }
     return out
+
+
+def build_all_exit_stats(
+    rows: list[TaskRun],
+    edge_hits: dict[str, int],
+) -> dict[str, dict[str, dict[str, Any]]]:
+    return {station_id: station_exit_stats(rows, edge_hits, station_id) for station_id in STATIONS}
 
 
 def edge_detail(
@@ -187,10 +203,10 @@ def station_outbound(
     lit_edges: list[str],
 ) -> list[dict[str, Any]]:
     outbound: list[dict[str, Any]] = []
-    for edge_id in VISIBLE_EDGE_IDS:
-        edge = EDGE_BY_ID.get(edge_id)
-        if edge is None or edge.origin != station_id:
+    for edge in EDGES:
+        if edge.origin != station_id:
             continue
+        edge_id = edge.edge_id
         dest_meta = STATIONS.get(edge.dest)
         dest_label = dest_meta[1] if dest_meta else edge.dest
         line = dest_meta[0] if dest_meta else ""
@@ -203,7 +219,7 @@ def station_outbound(
                 "dest_line": line,
                 "passes_24h": edge_hits.get(edge_id, 0),
                 "lit": edge_id in lit_edges,
-                "untraceable": edge_id in {"C20", "C49", "C56", "C02"},
+                "untraceable": edge_id in UNTRACEABLE_EDGES,
             }
         )
     outbound.sort(key=lambda row: -row["passes_24h"])

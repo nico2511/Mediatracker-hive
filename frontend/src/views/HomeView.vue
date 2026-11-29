@@ -4,6 +4,7 @@ import { useRoute } from "vue-router";
 
 import HomeFilterChips, { type HomeFilterKey } from "../components/HomeFilterChips.vue";
 import HomeGridSection from "../components/HomeGridSection.vue";
+import HomePosterGrid from "../components/HomePosterGrid.vue";
 import HomePersonalBlocks from "../components/HomePersonalBlocks.vue";
 import HomeTechnicalFooter from "../components/HomeTechnicalFooter.vue";
 import MediaQuickView from "../components/MediaQuickView.vue";
@@ -25,6 +26,7 @@ import {
 import { useConnectivity } from "../pwa/connectivity";
 import { loadDashboardSnapshot, saveDashboardSnapshot } from "../pwa/offlineSnapshot";
 import { episodeSlot } from "../homeDashboardFormat";
+import { HOME_MOBILE_POSTER_CAP } from "../homeSectionLimits";
 import { formatParis } from "../time";
 
 interface Card {
@@ -217,8 +219,7 @@ function sliceSection<T>(key: HomeSectionKey, items: T[], limit?: number): T[] {
   if (isExpanded(key)) {
     return items;
   }
-  const fallback = wide.value ? 7 : 6;
-  const cap = limit ?? fallback;
+  const cap = limit ?? (wide.value ? items.length : HOME_MOBILE_POSTER_CAP);
   return items.slice(0, cap);
 }
 
@@ -461,7 +462,7 @@ async function queueAll() {
         </template>
         <template #default="{ limit }">
           <p v-if="!filteredAvailable.length" class="hint">Rien à proposer.</p>
-          <div v-else class="poster-grid pc-grid pc-grid--home">
+          <HomePosterGrid v-else>
             <PosterCard
               v-for="card in sliceSection('available', filteredAvailable, limit)"
               :key="`av-${card.item_id}`"
@@ -490,7 +491,7 @@ async function queueAll() {
                 </p>
               </template>
             </PosterCard>
-          </div>
+          </HomePosterGrid>
         </template>
       </HomeGridSection>
 
@@ -507,7 +508,7 @@ async function queueAll() {
       >
         <template #default="{ limit }">
           <p v-if="!filteredUpcomingReleases.length" class="hint">Aucune sortie à venir.</p>
-          <div v-else class="poster-grid pc-grid pc-grid--home">
+          <HomePosterGrid v-else>
             <PosterCard
               v-for="card in sliceSection('upcomingReleases', filteredUpcomingReleases, limit)"
               :key="`ur-${card.media_type}-${card.tmdb_id}`"
@@ -530,7 +531,7 @@ async function queueAll() {
                 </p>
               </template>
             </PosterCard>
-          </div>
+          </HomePosterGrid>
         </template>
       </HomeGridSection>
 
@@ -547,7 +548,7 @@ async function queueAll() {
       >
         <template #default="{ limit }">
           <p v-if="!filteredCatalogFilms.length" class="hint">Pas encore de films dans le catalogue.</p>
-          <div v-else class="poster-grid pc-grid pc-grid--home">
+          <HomePosterGrid v-else>
             <PosterCard
               v-for="card in sliceSection('catalogFilms', filteredCatalogFilms, limit)"
               :key="`cf-${card.catalog_id}`"
@@ -579,7 +580,7 @@ async function queueAll() {
                 </p>
               </template>
             </PosterCard>
-          </div>
+          </HomePosterGrid>
         </template>
       </HomeGridSection>
 
@@ -595,7 +596,7 @@ async function queueAll() {
         @toggle="toggleSection('hiveDispos')"
       >
         <template #default="{ limit }">
-          <div class="poster-grid pc-grid pc-grid--home">
+          <HomePosterGrid>
             <PosterCard
               v-for="card in sliceSection('hiveDispos', filteredHiveDispos, limit)"
               :key="`hd-${card.hive_work_key}`"
@@ -627,7 +628,7 @@ async function queueAll() {
                 </p>
               </template>
             </PosterCard>
-          </div>
+          </HomePosterGrid>
         </template>
       </HomeGridSection>
 
@@ -644,7 +645,7 @@ async function queueAll() {
       >
         <template #default="{ limit }">
           <p v-if="!filteredCatalogSeries.length" class="hint">Pas encore de séries dans le catalogue.</p>
-          <div v-else class="poster-grid pc-grid pc-grid--home">
+          <HomePosterGrid v-else>
             <PosterCard
               v-for="card in sliceSection('catalogSeries', filteredCatalogSeries, limit)"
               :key="`cs-${card.catalog_id}`"
@@ -675,7 +676,7 @@ async function queueAll() {
                 </p>
               </template>
             </PosterCard>
-          </div>
+          </HomePosterGrid>
         </template>
       </HomeGridSection>
 

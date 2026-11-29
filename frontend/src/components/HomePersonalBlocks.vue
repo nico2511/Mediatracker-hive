@@ -2,11 +2,13 @@
 import { computed } from "vue";
 
 import HomeGridSection from "./HomeGridSection.vue";
+import HomePosterGrid from "./HomePosterGrid.vue";
 import HomeTechnicalFooter from "./HomeTechnicalFooter.vue";
 import PosterCard from "./PosterCard.vue";
 import StatusIcon from "./StatusIcon.vue";
 import { progressPercent, recentDownloadMeta, upcomingEpisodeMeta } from "../homeDashboardFormat";
 import type { HomePersonalSectionKey, HomePersonalDashboardSlice } from "../homeDashboardTypes";
+import { HOME_MOBILE_POSTER_CAP } from "../homeSectionLimits";
 import { matchesMediaType, SECTION_ANCHORS, sectionVisible, type HomeSectionKey } from "../homeFilters";
 import type { HomeFilterKey } from "./HomeFilterChips.vue";
 import { mediaKind } from "../labels";
@@ -93,8 +95,7 @@ function sliceSection<T>(key: HomeSectionKey, items: T[], limit?: number): T[] {
   if (isExpanded(key)) {
     return items;
   }
-  const fallback = props.wide ? 7 : 6;
-  const cap = limit ?? fallback;
+  const cap = limit ?? (props.wide ? items.length : HOME_MOBILE_POSTER_CAP);
   return items.slice(0, cap);
 }
 
@@ -168,7 +169,7 @@ function wantsSection(personal: HomePersonalSectionKey): boolean {
       </template>
       <template #default="{ limit }">
         <p v-if="!filteredProgressRows.length" class="hint">Aucun épisode suivi.</p>
-        <div v-else class="poster-grid pc-grid pc-grid--home progress-grid">
+        <HomePosterGrid v-else class="progress-grid">
           <PosterCard
             v-for="row in sliceSection('progress', filteredProgressRows, limit)"
             :key="`p-${row.media_id}`"
@@ -191,7 +192,7 @@ function wantsSection(personal: HomePersonalSectionKey): boolean {
               </span>
             </template>
           </PosterCard>
-        </div>
+        </HomePosterGrid>
       </template>
     </HomeGridSection>
 
@@ -209,7 +210,7 @@ function wantsSection(personal: HomePersonalSectionKey): boolean {
     >
       <template #default="{ limit }">
         <p v-if="!filteredUpcomingWeek.length" class="hint">Aucune diffusion sur 7 jours.</p>
-        <div v-else class="poster-grid pc-grid pc-grid--home">
+        <HomePosterGrid v-else>
           <PosterCard
             v-for="card in sliceSection('upcomingWeek', filteredUpcomingWeek, limit)"
             :key="`up-${card.media_id}-${card.season}-${card.episode}`"
@@ -226,7 +227,7 @@ function wantsSection(personal: HomePersonalSectionKey): boolean {
               <span class="hint">{{ upcomingEpisodeMeta(card, todayKey, yesterdayKey) }}</span>
             </template>
           </PosterCard>
-        </div>
+        </HomePosterGrid>
       </template>
     </HomeGridSection>
 
@@ -246,7 +247,7 @@ function wantsSection(personal: HomePersonalSectionKey): boolean {
         <p v-if="!filteredRecentDownloads.length" class="hint">
           Aucun téléchargement. <router-link to="/suivre">Suivre</router-link>
         </p>
-        <div v-else class="poster-grid pc-grid pc-grid--home">
+        <HomePosterGrid v-else>
           <PosterCard
             v-for="card in sliceSection('recentDownloads', filteredRecentDownloads, limit)"
             :key="`rd-${card.media_id}-${card.season}-${card.episode}-${card.downloaded_at}`"
@@ -263,7 +264,7 @@ function wantsSection(personal: HomePersonalSectionKey): boolean {
               <span class="hint home-card-meta">{{ recentDownloadMeta(card, todayKey, yesterdayKey) }}</span>
             </template>
           </PosterCard>
-        </div>
+        </HomePosterGrid>
       </template>
     </HomeGridSection>
 
@@ -289,7 +290,7 @@ function wantsSection(personal: HomePersonalSectionKey): boolean {
             Voir les prochaines sorties
           </router-link>
         </p>
-        <div v-else class="poster-grid pc-grid pc-grid--home">
+        <HomePosterGrid v-else>
           <PosterCard
             v-for="group in sliceSection('toWatch', filteredToWatchGroups, limit)"
             :key="`g-${group.media_id}`"
@@ -309,7 +310,7 @@ function wantsSection(personal: HomePersonalSectionKey): boolean {
               <span class="hint">{{ group.label }}</span>
             </template>
           </PosterCard>
-        </div>
+        </HomePosterGrid>
       </template>
     </HomeGridSection>
   </template>

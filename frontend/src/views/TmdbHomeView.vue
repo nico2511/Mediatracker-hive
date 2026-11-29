@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, ref } from "vue";
 
 import HomeGridSection from "../components/HomeGridSection.vue";
+import HomePosterGrid from "../components/HomePosterGrid.vue";
 import HomePersonalBlocks from "../components/HomePersonalBlocks.vue";
 import HomeToSortBlock, { type ToSortPayload } from "../components/HomeToSortBlock.vue";
 import MediaQuickView from "../components/MediaQuickView.vue";
@@ -242,7 +243,7 @@ onUnmounted(() => {
       >
         <template #default>
           <p v-if="!board.cinema_films.length" class="hint">Aucun film pour le moment.</p>
-          <div v-else class="poster-grid pc-grid pc-grid--home">
+          <HomePosterGrid v-else>
             <PosterCard
               v-for="card in sliceSection('cinema', board.cinema_films)"
               :key="`ci-${card.tmdb_id}`"
@@ -269,7 +270,7 @@ onUnmounted(() => {
                 </p>
               </template>
             </PosterCard>
-          </div>
+          </HomePosterGrid>
         </template>
       </HomeGridSection>
 
@@ -285,7 +286,7 @@ onUnmounted(() => {
       >
         <template #default>
           <p v-if="!board.streaming_films.length" class="hint">Aucun film pour le moment.</p>
-          <div v-else class="poster-grid pc-grid pc-grid--home">
+          <HomePosterGrid v-else>
             <PosterCard
               v-for="card in sliceSection('streaming', board.streaming_films)"
               :key="`st-${card.tmdb_id}`"
@@ -312,7 +313,7 @@ onUnmounted(() => {
                 </p>
               </template>
             </PosterCard>
-          </div>
+          </HomePosterGrid>
         </template>
       </HomeGridSection>
 
@@ -328,7 +329,7 @@ onUnmounted(() => {
       >
         <template #default>
           <p v-if="!board.physical_films.length" class="hint">Aucun film pour le moment.</p>
-          <div v-else class="poster-grid pc-grid pc-grid--home">
+          <HomePosterGrid v-else>
             <PosterCard
               v-for="card in sliceSection('physical', board.physical_films)"
               :key="`ph-${card.tmdb_id}`"
@@ -355,7 +356,7 @@ onUnmounted(() => {
                 </p>
               </template>
             </PosterCard>
-          </div>
+          </HomePosterGrid>
         </template>
       </HomeGridSection>
 
@@ -371,7 +372,7 @@ onUnmounted(() => {
       >
         <template #default>
           <p v-if="!board.new_series.length" class="hint">Aucune série pour le moment.</p>
-          <div v-else class="poster-grid pc-grid pc-grid--home">
+          <HomePosterGrid v-else>
             <PosterCard
               v-for="card in sliceSection('newSeries', board.new_series)"
               :key="`ns-${card.tmdb_id}`"
@@ -398,7 +399,7 @@ onUnmounted(() => {
                 </p>
               </template>
             </PosterCard>
-          </div>
+          </HomePosterGrid>
         </template>
       </HomeGridSection>
 
@@ -414,7 +415,7 @@ onUnmounted(() => {
       >
         <template #default>
           <p v-if="!board.on_air_series.length" class="hint">Aucune série pour le moment.</p>
-          <div v-else class="poster-grid pc-grid pc-grid--home">
+          <HomePosterGrid v-else>
             <PosterCard
               v-for="card in sliceSection('onAir', board.on_air_series)"
               :key="`oa-${card.tmdb_id}`"
@@ -441,7 +442,7 @@ onUnmounted(() => {
                 </p>
               </template>
             </PosterCard>
-          </div>
+          </HomePosterGrid>
         </template>
       </HomeGridSection>
 
@@ -457,7 +458,7 @@ onUnmounted(() => {
         @toggle="toggleSection('hive')"
       >
         <template #default>
-          <div class="poster-grid pc-grid pc-grid--home">
+          <HomePosterGrid>
             <PosterCard
               v-for="card in sliceSection('hive', board.hive_dispos)"
               :key="`hd-${card.hive_work_key}`"
@@ -490,7 +491,7 @@ onUnmounted(() => {
                 </p>
               </template>
             </PosterCard>
-          </div>
+          </HomePosterGrid>
         </template>
       </HomeGridSection>
     </template>

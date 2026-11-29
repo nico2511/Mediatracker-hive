@@ -25,6 +25,10 @@ def request_classify(db: Session | None = None, settings: Settings | None = None
     """Ask the worker to run classify on the next maintenance tick."""
     global _wake
     _wake = True
+    from mediatracker.metro.instrument_phase3 import instrument_corbeille
+    from mediatracker.metro.record import safe_instrument
+
+    safe_instrument(instrument_corbeille, "CRB1", did_work=True, trigger="event")
     if db is None:
         return
     from mediatracker.config import get_settings

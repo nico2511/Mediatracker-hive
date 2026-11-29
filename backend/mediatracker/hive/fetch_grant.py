@@ -219,6 +219,10 @@ def mint_fetch_grant(
         db.delete(row)
         db.flush()
         raise FetchGrantDenied("cap")
+    from mediatracker.metro.instrument_phase3 import instrument_hive_station
+    from mediatracker.metro.record import safe_instrument
+
+    safe_instrument(instrument_hive_station, "RUC10", did_work=True, trigger="event")
     return MintedFetchGrant(grant_secret=secret, expires_at=expires_at)
 
 

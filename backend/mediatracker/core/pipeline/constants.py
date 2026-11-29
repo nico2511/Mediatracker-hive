@@ -39,6 +39,8 @@ REDISCOVER = "REDISCOVER"
 # REDISCOVER row whose remote-search slot was taken in redownload_item (do not skip begin_remote_search).
 REDISCOVER_RESERVED = "REDISCOVER_RESERVED"
 REDISCOVER_MESSAGE = "Nouvelle recherche planifiée."
+SOURCE_SEARCH_EXHAUSTED = "SOURCE_SEARCH_EXHAUSTED"
+SOURCE_SEARCH_TIMEOUT = timedelta(days=7)
 # AllDebrid marks this retryable. The pipeline still switches hoster at once:
 # waiting on the same Nitroflare link is what left jobs at 0 % overnight.
 _HOST_DOWN = frozenset({"LINK_HOST_UNAVAILABLE"})
@@ -71,6 +73,10 @@ _FRENCH = {
     "LINK_HOST_UNAVAILABLE": "Hébergeur indisponible.",
     "STALLED": f"Aucun progrès depuis {_STALLED_MINUTES} minutes.",
     "DISCONTINUED": "Cet aimant a été retiré par AllDebrid (DISCONTINUED).",
+    "SOURCE_SEARCH_EXHAUSTED": (
+        "Aucun lien trouvé depuis 7 jours : le téléchargement est passé en erreur. "
+        "Utilisez « Réessayer ce lot » pour relancer."
+    ),
     "MAGNET_TIMEOUT": "AllDebrid n'a pas préparé l'aimant à temps.",
     "SIZE_SANITY": "Tous les liens ont une taille incompatible avec la durée attendue.",
     "ARIA2_CDN": "Le lien débridé a échoué (erreur aria2 502). Un autre hébergeur sera essayé.",

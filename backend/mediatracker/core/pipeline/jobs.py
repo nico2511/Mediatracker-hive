@@ -709,6 +709,10 @@ def _fail(db: Session, row: Download, code: str, message: str, now: datetime) ->
 def _block_queue(db: Session, row: Provider | None, now: datetime) -> None:
     if row is None:
         return
+    from mediatracker.metro.instrument_phase3 import instrument_dl6_queue_blocked
+    from mediatracker.metro.record import safe_instrument
+
+    safe_instrument(instrument_dl6_queue_blocked, blocked=True)
     changed = row.health_code != "AUTH_BLOCKED"
     row.health_status = "down"
     row.health_code = "AUTH_BLOCKED"

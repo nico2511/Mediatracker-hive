@@ -3,14 +3,13 @@
 from tests.conftest import login
 
 from mediatracker.metro.collection import set_collection_duration
-from mediatracker.metro.graph import STATIONS
+from mediatracker.metro.graph import EDGES, STATIONS
 from mediatracker.metro.record import (
     flush_pass_buffer,
     load_pass_collection_flag,
     record_task_run,
     reset_metro_instrumentation_state,
 )
-from mediatracker.metro.ui_graph import VISIBLE_STATION_IDS
 
 
 def test_metro_graph_payload(client, app):
@@ -18,9 +17,14 @@ def test_metro_graph_payload(client, app):
     resp = client.get("/api/v1/metro/graph")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["station_count_visible"] == len(VISIBLE_STATION_IDS)
+    assert body["station_count_visible"] == 85
     assert body["station_count_total"] == len(STATIONS)
-    assert len(body["edges"]) >= 28
+    assert len(body["stations"]) == 85
+    assert len(body["edges"]) == len(EDGES) == 72
+    assert "station_interiors" in body
+    assert "RNG5" in body["station_interiors"]
+    assert "level2_station_ids" in body
+    assert "rng5_mechanisms" not in body
     assert body["retention_days"] == 7
     assert body.get("diagnostics") == []
 
@@ -67,10 +71,13 @@ def test_metro_activity_with_runs(client, app):
     assert body["edge_details"]["C06"]["timeline_3h"]
     assert "RNG5" in body["station_details"]
     assert body["station_details"]["RNG5"]["outbound"]
+    assert "SRC3" in body["station_details"]
+    assert body["station_details"]["SRC3"]["outbound"]
     diagnostics = body["graph"]["diagnostics"]
     assert not any("42 min" in str(row.get("title", "")) for row in diagnostics)
     assert any(row.get("tag") == "Blocage" for row in diagnostics)
-    assert "C16" in body["rng5_exit_stats"]
-    assert body["rng5_exit_stats"]["C16"]["passes_24h"] >= 1
+    assert "RNG5" in body["exit_stats"]
+    assert "C16" in body["exit_stats"]["RNG5"]
+    assert body["exit_stats"]["RNG5"]["C16"]["passes_24h"] >= 1
     bucket = body["edge_details"]["C16"]["timeline_24h"][0]
     assert "median_ms" in bucket

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from mediatracker.config import Settings
 from mediatracker.core.build_info import app_version, build_date, fingerprint_suffix
+from mediatracker.core.updates import clear_stored_update
 from mediatracker.db.models import Event, Setting
 
 logger = logging.getLogger(__name__)
@@ -136,6 +137,7 @@ def observe_installed_version(db: Session, _settings: Settings) -> None:
             return
         prev_version, prev_suffix = _split_fingerprint(previous)
         new_version, new_suffix = _split_fingerprint(current)
+        clear_stored_update(db)
         _store_fingerprint(db, current, moment)
         payload = {
             "title": "MediaTracker",

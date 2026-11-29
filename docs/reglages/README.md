@@ -31,6 +31,7 @@ Guide Hive (usage des ruches) : [../hive.md](../hive.md).
 
 | Slug | Titre dans l’UI | Documentation |
 | --- | --- | --- |
+| `bibliotheque` | Bibliothèque | [bibliotheque.md](bibliotheque.md) |
 | `jellyfin` | Jellyfin | [jellyfin.md](jellyfin.md) |
 | `tmdb-catalog` | Catalogue TMDB | [tmdb-catalog.md](tmdb-catalog.md) |
 | `notifications` | Notifications | [notifications.md](notifications.md) |
@@ -47,7 +48,7 @@ Guide Jellyfin (webhook, import d’historique détaillé) : [../jellyfin.md](..
 
 ## Hors menu Réglages (liés aux réglages)
 
-- **Bibliothèque** (`/bibliotheque`) : trois onglets *À traiter*, *Nettoyage*, *Contenu* — voir [scan.md](scan.md).
+- **Bibliothèque** (`/bibliotheque`) : trois onglets *À traiter*, *Nettoyage*, *État* — voir [../bibliotheque.md](../bibliotheque.md). Réglages disque associés : [bibliotheque.md](bibliotheque.md).
 - **Médias** (`/medias`) : liste des fiches, filtres et suppression en masse — voir [medias.md](../medias.md).
 
 L’URL `/reglages/nettoyage` redirige vers `/reglages/corbeille`.

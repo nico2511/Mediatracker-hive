@@ -20,7 +20,7 @@ from mediatracker.core.library_plan import LibraryPlanError, _folder_title, _rol
 from mediatracker.core.naming import atomic_move, different_tmdb_ids, sanitize
 from mediatracker.core.source_select import titles_match
 from mediatracker.core.storage import is_under
-from mediatracker.db.models import LibraryRename, Media, TrashEntry
+from mediatracker.db.models import Media, TrashEntry
 from mediatracker.library.parse import is_video, normalize_title, parse_release, show_key
 from mediatracker.library.regroup import _canonical_stem, _duplicate_warning, _file_size, _send_to_trash
 
@@ -217,9 +217,19 @@ def apply_audit(
         notify_cleanup_done(db, linked, "media", None, trashed, moment, reason="duplicate")
     logged = None
     if renamed:
-        logged = LibraryRename(created_at=moment, moves=renamed)
-        db.add(logged)
-        db.flush()
+        from mediatracker.library.batch_journal import create_batch
+
+        logged = create_batch(
+            db,
+            renamed,
+            kind="audit",
+            title="Audit",
+            detail=(
+                f"{len(renamed)} fichier{'s' if len(renamed) != 1 else ''} "
+                f"déplacé{'s' if len(renamed) != 1 else ''}"
+            ),
+            moment=moment,
+        )
     from mediatracker.core.cleanup_classify import request_classify
 
     request_classify(db)

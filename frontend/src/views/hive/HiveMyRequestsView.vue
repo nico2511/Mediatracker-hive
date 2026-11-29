@@ -57,6 +57,5 @@ defineExpose({ reload: load, itemCount: () => items.value.length });
 <style scoped>
 .hive-mine-lead {
   margin: 0 0 0.5rem;
-  max-width: 52rem;
 }
 </style>

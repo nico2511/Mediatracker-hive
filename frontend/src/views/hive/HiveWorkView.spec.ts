@@ -171,7 +171,7 @@ describe("HiveWorkView fiche", () => {
 
   it("confirme hors profil une seule fois (version) avant requête épisode", async () => {
     routeRef.params = { workKey: "wk-series" };
-    apiMock.mockResolvedValue({
+    const payload = {
       ...SERIES_WORK,
       versions: [
         {
@@ -188,6 +188,13 @@ describe("HiveWorkView fiche", () => {
           profile_compatible: false,
         },
       ],
+    };
+    apiMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      const method = (init?.method || "GET").toUpperCase();
+      if (method === "POST") {
+        return { ok: true };
+      }
+      return payload;
     });
     const w = mountWork();
     await flushPromises();
@@ -202,11 +209,13 @@ describe("HiveWorkView fiche", () => {
     const epBtn = w.get("[data-testid=hive-episode-request]");
     await epBtn.trigger("click");
     await flushPromises();
+    await vi.waitFor(() => {
+      expect(w.find("[data-testid=hive-episode-requested]").exists()).toBe(true);
+    });
     const post = apiMock.mock.calls.find(
       (args) => typeof args[0] === "string" && String(args[0]).includes("/request"),
     );
     expect(post).toBeTruthy();
-    expect(epBtn.text()).toBe("Télécharger");
   });
 
   it("demande confirmation épisode si la version par défaut est hors profil", async () => {

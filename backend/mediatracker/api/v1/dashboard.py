@@ -247,7 +247,10 @@ def dashboard_to_sort(
 ) -> ToSortOut:
     del _principal
     from mediatracker.core.to_sort import compute_to_sort, snapshot_to_api
+    from mediatracker.metro.instrument_extensions import instrument_passive_read
+    from mediatracker.metro.record import safe_instrument
 
+    safe_instrument(instrument_passive_read, station="SUI7")
     return ToSortOut.model_validate(snapshot_to_api(compute_to_sort(db)))
 
 

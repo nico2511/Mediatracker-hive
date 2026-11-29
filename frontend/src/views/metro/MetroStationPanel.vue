@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatPassCount, humanizeSubjectRef } from "../../metro/displayLabels";
 import type { MetroGraphStation } from "../../metro/types";
 
 export type OutboundRow = {
@@ -13,6 +14,7 @@ export type OutboundRow = {
 
 defineProps<{
   station: MetroGraphStation;
+  hasInterior: boolean;
   stats: {
     passes_24h: number;
     median_ms: number | null;
@@ -23,13 +25,18 @@ defineProps<{
 
 defineEmits<{
   enter: [];
+  focusOnMap: [];
 }>();
 </script>
 
 <template>
   <aside class="side panel" data-testid="metro-station-panel">
     <p class="kick">Station de correspondance · niveau 2</p>
-    <h2>{{ station.label }}</h2>
+    <h2>
+      <button type="button" class="station-title-btn" @click="$emit('focusOnMap')">
+        {{ station.label }}
+      </button>
+    </h2>
     <div class="chips">
       <span class="chip">
         <i :style="{ background: station.color }" />
@@ -40,11 +47,14 @@ defineEmits<{
     <dl class="kv">
       <dt>Passages / 24 h</dt>
       <dd>
-        {{ stats.passes_24h }} · médiane
+        {{ formatPassCount(stats.passes_24h, station.instrumented) }} · médiane
         {{ stats.median_ms != null ? `${(stats.median_ms / 1000).toFixed(1)} s` : "—" }}
       </dd>
       <dt v-if="stats.last_subject_ref">Dernier passage</dt>
-      <dd v-if="stats.last_subject_ref">{{ stats.last_subject_ref }}</dd>
+      <dd v-if="stats.last_subject_ref" class="subject-last">
+        <span>{{ humanizeSubjectRef(stats.last_subject_ref) }}</span>
+        <span class="code" aria-label="Référence technique">{{ stats.last_subject_ref }}</span>
+      </dd>
     </dl>
     <h3>Correspondances en sortie</h3>
     <div class="links">
@@ -55,10 +65,12 @@ defineEmits<{
         :class="{ lit: row.lit, bad: row.kind === 'bloque' }"
       >
         <span>{{ row.dest_line }} · {{ row.dest_label }}</span>
-        <span class="n">{{ row.untraceable ? "?" : row.passes_24h }}</span>
+        <span class="n">{{
+          row.untraceable ? "?" : formatPassCount(row.passes_24h, station.instrumented)
+        }}</span>
       </div>
     </div>
-    <div v-if="station.id === 'RNG5'" class="btn-row">
+    <div v-if="hasInterior" class="btn-row">
       <button type="button" class="button" data-testid="metro-enter-station" @click="$emit('enter')">
         Entrer dans la station
       </button>

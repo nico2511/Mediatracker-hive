@@ -110,6 +110,12 @@ def record_event(
     from mediatracker.events.deliver import schedule_deliveries
 
     schedule_deliveries(db, event, moment)
+    from mediatracker.metro.instrument_phase3 import instrument_not1_journal
+    from mediatracker.metro.journal_instrument import maybe_instrument_journal_event
+    from mediatracker.metro.record import safe_instrument
+
+    safe_instrument(maybe_instrument_journal_event, event)
+    safe_instrument(instrument_not1_journal, wrote=True)
     return event
 
 

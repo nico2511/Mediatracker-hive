@@ -217,6 +217,10 @@ def start_db_apply_job(
             _fail_job(factory, job_id, exc, title="Import impossible", import_commits=commits)
 
     threading.Thread(target=run, name=f"jf-import-apply-{job_id[:8]}", daemon=True).start()
+    from mediatracker.metro.instrument_phase3 import instrument_jf6_history_import
+    from mediatracker.metro.record import safe_instrument
+
+    safe_instrument(instrument_jf6_history_import, started=True)
     return job_id
 
 
@@ -330,6 +334,10 @@ def start_csv_apply_job(factory, settings, *, csv_text: str) -> str:
             _fail_job(factory, job_id, exc, title="Import impossible", import_commits=commits)
 
     threading.Thread(target=run, name=f"jf-csv-apply-{job_id[:8]}", daemon=True).start()
+    from mediatracker.metro.instrument_phase3 import instrument_jf6_history_import
+    from mediatracker.metro.record import safe_instrument
+
+    safe_instrument(instrument_jf6_history_import, started=True)
     return job_id
 
 

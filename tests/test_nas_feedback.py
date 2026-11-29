@@ -184,9 +184,9 @@ def test_folder_rename_keeps_sidecars_and_can_be_undone(tmp_path):
     try:
         logged = rename_folder(db, folder, root=root, media_type="film", title="Jouet Démo 5", year=2026)
         db.commit()
-        dest = root / "Jouet Démo 5 (2026)" / "Jouet Démo 5.mkv"
+        dest = root / "Jouet Démo 5 (2026)" / "Jouet Démo 5 (2026).mkv"
         assert dest.is_file()
-        assert (dest.parent / "Jouet Démo 5.srt").is_file()
+        assert (dest.parent / "Jouet Démo 5 (2026).srt").is_file()
         assert (dest.parent / "poster.jpg").is_file()
         undo_rename(db, logged.id)
         db.commit()

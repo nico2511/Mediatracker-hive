@@ -103,7 +103,13 @@ def attach_series_folder_if_needed(
         own = _unique_series_folder(series_root, media)
         if own is None:
             return 0
-        return _attach_tree(db, media, own, series_root, now, bound=own, settings=settings)
+        linked = _attach_tree(db, media, own, series_root, now, bound=own, settings=settings)
+        if linked:
+            from mediatracker.metro.instrument_phase3 import phase3_schedule
+            from mediatracker.metro.record import safe_instrument
+
+            safe_instrument(phase3_schedule, "BIB5", did_work=True, trigger="schedule")
+        return linked
     except OSError:
         logger.exception("Rattachement du dossier série échoué (fiche %s).", media.id)
         return 0

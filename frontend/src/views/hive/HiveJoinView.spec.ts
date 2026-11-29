@@ -73,4 +73,5 @@ describe("HiveJoinView", () => {
     await flushPromises();
     expect(w.get("[data-testid=hive-control-code]").text()).toBe("ZZ99YY88");
   });
+
 });

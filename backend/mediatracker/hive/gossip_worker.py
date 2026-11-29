@@ -149,7 +149,11 @@ def _maybe_auto_accept_stored_incoming_tick(db: Session, settings: Settings, *, 
 
     try:
         with db.begin_nested():
-            maybe_try_auto_accept_stored_incoming(db, settings, now=moment)
+            accepted = maybe_try_auto_accept_stored_incoming(db, settings, now=moment)
+        from mediatracker.metro.instrument_phase3 import instrument_hive_station
+        from mediatracker.metro.record import safe_instrument
+
+        safe_instrument(instrument_hive_station, "RUC7", did_work=bool(accepted))
     except Exception:
         logger.exception("Rattrapage auto-acceptation demandes Hive (gossip) échoué.")
 
@@ -158,7 +162,11 @@ def _maybe_auto_take_wanted_tick(db: Session, settings: Settings, *, moment: dat
     from mediatracker.hive.signal_wanted import maybe_try_auto_take_wanted
 
     try:
-        maybe_try_auto_take_wanted(db, settings, now=moment)
+        taken = maybe_try_auto_take_wanted(db, settings, now=moment)
+        from mediatracker.metro.instrument_phase3 import instrument_hive_station
+        from mediatracker.metro.record import safe_instrument
+
+        safe_instrument(instrument_hive_station, "RUC6", did_work=bool(taken))
     except Exception:
         logger.exception("Rattrapage auto-prise recherché Hive (gossip) échoué.")
 
@@ -191,7 +199,7 @@ def run_peer_exchange(db: Session, settings: Settings, target: PeerExchangeTarge
         peer_base_url=target.peer_base_url,
         now=now,
     )
-    pull_gossip_from_peer(
+    added = pull_gossip_from_peer(
         db,
         settings,
         ruche_id=target.ruche_id,
@@ -199,6 +207,10 @@ def run_peer_exchange(db: Session, settings: Settings, target: PeerExchangeTarge
         now=now,
         peer_instance_id=target.peer_instance_id,
     )
+    from mediatracker.metro.instrument_phase3 import instrument_hive_station
+    from mediatracker.metro.record import safe_instrument
+
+    safe_instrument(instrument_hive_station, "RUC13", did_work=added > 0)
 
 
 def hive_gossip_tick(
@@ -291,8 +303,12 @@ def _isolated_gossip_burst(
 
     burst_db = factory()
     try:
-        hive_gossip_burst_tick(burst_db, settings, now=moment)
+        sent = hive_gossip_burst_tick(burst_db, settings, now=moment)
         commit_retry(burst_db)
+        from mediatracker.metro.instrument_phase3 import instrument_hive_station
+        from mediatracker.metro.record import safe_instrument
+
+        safe_instrument(instrument_hive_station, "RUC4", did_work=sent > 0)
     finally:
         burst_db.close()
 

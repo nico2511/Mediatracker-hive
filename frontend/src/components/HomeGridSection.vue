@@ -1,7 +1,13 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onUnmounted, provide, ref, watch } from "vue";
 
-import { hiddenHomeItemCount, visibleHomeItemCount } from "../homeSectionLimits";
+import {
+  hiddenHomeItemCount,
+  HOME_MOBILE_POSTER_CAP,
+  homeDesktopPostersPerRowFromGrid,
+  visibleHomeItemCount,
+} from "../homeSectionLimits";
+import { HOME_SECTION_GRID_MEASURE_KEY } from "../homeSectionGridMeasure";
 
 const props = withDefaults(
   defineProps<{
@@ -10,14 +16,12 @@ const props = withDefaults(
     count?: number;
     itemsLength: number;
     expanded: boolean;
-    collapsedDesktop?: number;
     collapsedMobile?: number;
     wide: boolean;
     sectionId?: string;
   }>(),
   {
-    collapsedDesktop: 7,
-    collapsedMobile: 6,
+    collapsedMobile: HOME_MOBILE_POSTER_CAP,
   },
 );
 
@@ -25,12 +29,68 @@ const emit = defineEmits<{
   toggle: [];
 }>();
 
+const gridRef = ref<HTMLElement | null>(null);
+const desktopRowCap = ref(1);
+
+let resizeObserver: ResizeObserver | null = null;
+
+function syncDesktopCap() {
+  if (!props.wide || !gridRef.value) {
+    return;
+  }
+  desktopRowCap.value = homeDesktopPostersPerRowFromGrid(gridRef.value);
+}
+
+function setGridMeasureTarget(el: HTMLElement | null) {
+  gridRef.value = el;
+  if (props.wide && el) {
+    syncDesktopCap();
+    attachMeasure();
+  } else {
+    detachMeasure();
+  }
+}
+
+provide(HOME_SECTION_GRID_MEASURE_KEY, setGridMeasureTarget);
+
+function attachMeasure() {
+  detachMeasure();
+  if (!props.wide || !gridRef.value) {
+    return;
+  }
+  syncDesktopCap();
+  resizeObserver = new ResizeObserver(() => syncDesktopCap());
+  resizeObserver.observe(gridRef.value);
+}
+
+function detachMeasure() {
+  resizeObserver?.disconnect();
+  resizeObserver = null;
+}
+
+watch(
+  () => props.wide,
+  (wide) => {
+    if (wide && gridRef.value) {
+      attachMeasure();
+    } else {
+      detachMeasure();
+    }
+  },
+);
+
+onUnmounted(() => {
+  detachMeasure();
+});
+
+const collapsedDesktop = computed(() => (props.wide ? desktopRowCap.value : HOME_MOBILE_POSTER_CAP));
+
 const visibleCount = computed(() =>
   visibleHomeItemCount(
     props.itemsLength,
     props.expanded,
     props.wide,
-    props.collapsedDesktop,
+    collapsedDesktop.value,
     props.collapsedMobile,
   ),
 );
@@ -40,7 +100,7 @@ const hiddenCount = computed(() =>
     props.itemsLength,
     props.expanded,
     props.wide,
-    props.collapsedDesktop,
+    collapsedDesktop.value,
     props.collapsedMobile,
   ),
 );

@@ -359,6 +359,31 @@ class _CacheDebrid(FakeDebrid):
         return super().unlock(url)
 
 
+def _episode_item_id(client, media_id: int, *, season: int = 1, episode: int = 1) -> int:
+    body = client.get(f"/api/v1/media/{media_id}/items").json()
+    for block in body["seasons"]:
+        for row in block.get("episodes", []):
+            if row.get("season") == season and row.get("episode") == episode:
+                return row["id"]
+    raise AssertionError(f"épisode S{season}E{episode} introuvable pour media={media_id}")
+
+
+def _redownload_episode(client, media_id: int, *, season: int = 1, episode: int = 1) -> dict:
+    try:
+        item_id = _episode_item_id(client, media_id, season=season, episode=episode)
+    except AssertionError:
+        created = client.post(
+            f"/api/v1/media/{media_id}/items",
+            json={"season": season, "episode": episode, "title": f"S{season}E{episode:02d}"},
+            headers=csrf(client),
+        )
+        assert created.status_code == 201, created.text
+        item_id = created.json()["id"]
+    response = client.post(f"/api/v1/items/{item_id}/redownload", headers=csrf(client))
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
 def _series_demo(client, app, *, order: str | None = None) -> dict:
     media = _series(client)
     db = app.state.session_factory()
@@ -474,7 +499,7 @@ def test_comet_can_be_switched_to_primary_on_the_fiche(client, app, monkeypatch)
     login(client)
     _enable_debrid(app)
     media = _series_demo(client, app, order="comet,wawacity")
-    link = _link(client, media["id"], "https://rapidgator.net/file/abc", 1)
+    started = _redownload_episode(client, media["id"])
     _stub_source(monkeypatch)
     debrid = _CacheDebrid()
     downloader = FakeDownloader()
@@ -487,7 +512,7 @@ def test_comet_can_be_switched_to_primary_on_the_fiche(client, app, monkeypatch)
             debrid=debrid,
             downloader=downloader,
         )
-        row = db.get(Download, link["download_id"])
+        row = db.get(Download, started["download_id"])
         assert row.state == "queued"
         assert row.debrid_magnet_id == "77"
     finally:
@@ -578,7 +603,7 @@ def test_discontinued_magnet_is_not_uploaded_again(client, app, monkeypatch):
     login(client)
     _enable_debrid(app)
     media = _series_demo(client, app, order="comet")
-    link = _link(client, media["id"], "https://rapidgator.net/file/abc", 1)
+    started = _redownload_episode(client, media["id"])
     ident = "a" * 40
     _patch_candidates(monkeypatch, _candidates(ident))
     debrid = _DiscontinuedDebrid()
@@ -586,7 +611,7 @@ def test_discontinued_magnet_is_not_uploaded_again(client, app, monkeypatch):
     db = app.state.session_factory()
     try:
         tick(db, app.state.settings, now=now, debrid=debrid, downloader=FakeDownloader())
-        row = db.get(Download, link["download_id"])
+        row = db.get(Download, started["download_id"])
         assert row.state == "failed"
         assert row.error_code == "DISCONTINUED"
         assert "retiré" in (row.error or "")
@@ -617,7 +642,7 @@ def test_discontinued_magnet_moves_on_to_the_next_candidate_and_source(client, a
     _patch_candidates(monkeypatch, _candidates(bad, good))
     debrid = _DiscontinuedDebrid()
     media = _series_demo(client, app, order="comet")
-    link = _link(client, media["id"], "https://rapidgator.net/file/abc", 1)
+    started = _redownload_episode(client, media["id"])
     db = app.state.session_factory()
     try:
         tick(
@@ -627,7 +652,7 @@ def test_discontinued_magnet_moves_on_to_the_next_candidate_and_source(client, a
             debrid=debrid,
             downloader=FakeDownloader(),
         )
-        row = db.get(Download, link["download_id"])
+        row = db.get(Download, started["download_id"])
         assert row.state == "queued"
         assert row.debrid_magnet_id == "77"
     finally:
@@ -636,11 +661,39 @@ def test_discontinued_magnet_moves_on_to_the_next_candidate_and_source(client, a
 
 
 def test_discontinued_magnet_falls_through_to_the_next_source(client, app, monkeypatch):
+    from sqlalchemy import select
+
+    from mediatracker.db.models import MediaItem, Provider
+
     login(client)
     _enable_debrid(app)
     bad = "a" * 40
     media = _series_demo(client, app, order="comet,wawacity")
-    hoster = _link(client, media["id"], "https://rapidgator.net/file/next", 1)
+    started = _redownload_episode(client, media["id"])
+    db = app.state.session_factory()
+    try:
+        item = db.scalar(
+            select(MediaItem).where(
+                MediaItem.media_id == media["id"], MediaItem.season == 1, MediaItem.episode == 1
+            )
+        )
+        provider = db.scalar(select(Provider).where(Provider.kind == "source", Provider.type == "wawacity"))
+        db.add(
+            Link(
+                media_item_id=item.id,
+                provider_id=provider.id,
+                kind="ddl_hoster",
+                url="https://rapidgator.net/file/next",
+                hoster="rapidgator",
+                quality="1080p",
+                language="VFF",
+                external_id="wawacity:next",
+                discovered_at=datetime(2026, 10, 12, tzinfo=timezone.utc),
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
     _patch_candidates(monkeypatch, _candidates(bad))
     debrid = _DiscontinuedDebrid()
     db = app.state.session_factory()
@@ -652,7 +705,7 @@ def test_discontinued_magnet_falls_through_to_the_next_source(client, app, monke
             debrid=debrid,
             downloader=FakeDownloader(),
         )
-        row = db.get(Download, hoster["download_id"])
+        row = db.get(Download, started["download_id"])
         assert row.state == "queued"
         assert row.debrid_magnet_id is None
     finally:

@@ -121,7 +121,7 @@ def maybe_push_jellyfin(
     *,
     now: datetime | None = None,
     client: JellyfinClient | None = None,
-) -> None:
+) -> bool:
     """Run at most one due job. A library scan delays it without counting as a failure."""
     moment = now or datetime.now(timezone.utc)
     _release_stuck(db, moment)
@@ -129,20 +129,20 @@ def maybe_push_jellyfin(
     job = _due_job(db, moment)
     if job is None:
         db.commit()
-        return
+        return False
     opened = open_client(db, settings)
     owns = client is None
     if client is None:
         if opened is None:
             job.next_retry_at = moment + timedelta(minutes=5)
             db.commit()
-            return
+            return False
         client = opened[0]
     try:
         if read_scan_status(client).scanning:
             logger.info("jellyfin push en attente : une analyse Jellyfin est en cours.")
             db.commit()
-            return
+            return False
         job.state = "running"
         job.attempts += 1
         job.next_retry_at = moment + STUCK_AFTER
@@ -157,6 +157,7 @@ def maybe_push_jellyfin(
         if owns:
             client.close()
     db.commit()
+    return True
 
 
 def _run(db: Session, settings: Settings, client: JellyfinClient, job: JellyfinPushJob, now: datetime) -> None:

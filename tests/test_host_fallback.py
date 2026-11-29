@@ -37,7 +37,8 @@ def test_maintenance_message_is_a_down_host_in_french():
     assert "maintenance" not in french_error("ARIA2", MAINTENANCE).casefold()
 
 
-def test_nitroflare_outside_the_order_is_not_started(client, app):
+def test_nitroflare_manual_link_starts_outside_the_order(client, app):
+    """Un lien manuel nitroflare peut démarrer même hors ordre d'hébergeurs (#436)."""
     login(client)
     _enable_debrid(app)
     media = _series(client)
@@ -47,10 +48,10 @@ def test_nitroflare_outside_the_order_is_not_started(client, app):
     try:
         tick(db, app.state.settings, now=NOW, debrid=debrid, downloader=FakeDownloader())
         row = db.get(Download, link["download_id"])
-        assert row.state == "failed"
+        assert row.state == "queued"
+        assert debrid.seen == ["https://nitroflare.com/view/ABC"]
     finally:
         db.close()
-    assert debrid.seen == []
 
 
 def test_maintenance_switches_to_the_next_hoster_in_the_same_tick(client, app):
@@ -186,16 +187,18 @@ def test_no_remaining_hoster_or_comet_is_an_error_with_retry(client, app):
     try:
         tick(db, app.state.settings, now=NOW, debrid=debrid, downloader=FakeDownloader())
         row = db.get(Download, link["download_id"])
-        assert row.state == "failed"
-        assert row.error_code == "LINK_HOST_UNAVAILABLE"
+        assert row.state == "pending"
+        assert row.error_code == "REDISCOVER"
+        assert row.next_retry_at is not None
     finally:
         db.close()
     listed = client.get("/api/v1/downloads").json()["items"][0]
-    assert listed["state"] == "failed"
-    assert listed["error"] == "Hébergeur indisponible."
-    retried = client.post(f"/api/v1/downloads/{link['download_id']}/retry", headers=csrf(client))
-    assert retried.status_code == 200, retried.text
-    assert retried.json()["state"] == "pending"
+    assert listed["state"] == "pending"
+    assert listed["error_code"] == "REDISCOVER"
+    forced = client.post(f"/api/v1/downloads/{link['download_id']}/force-search", headers=csrf(client))
+    assert forced.status_code == 200, forced.text
+    assert forced.json()["state"] == "pending"
+    assert forced.json()["source_rounds"] == 0
 
 
 def test_zero_progress_timeout_hands_off_then_a_fresh_attempt_is_kept(client, app):

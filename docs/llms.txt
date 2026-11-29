@@ -11,6 +11,7 @@
 - docs/reglages/qualite.md — Profils de qualité — URL : /reglages/qualite
 - docs/reglages/sources.md — Sources — URL : /reglages/sources
 - docs/reglages/scan.md — Réglages de scan — URL : /reglages/scan
+- docs/reglages/bibliotheque.md — Réglages Bibliothèque — URL : /reglages/bibliotheque
 - docs/reglages/jellyfin.md — Jellyfin — URL : /reglages/jellyfin
 - docs/reglages/tmdb-catalog.md — Catalogue TMDB — URL : /reglages/tmdb-catalog
 - docs/reglages/notifications.md — Notifications — URL : /reglages/notifications
@@ -22,6 +23,7 @@
 - docs/reglages/maj.md — Mise à jour et redémarrage — URL : /reglages/maj
 - docs/reglages/jetons.md — API et jetons — URL : /reglages/jetons
 - docs/reglages/reset.md — Réinitialiser la base — URL : /reglages/reset
+- docs/bibliotheque.md — Bibliothèque (disque local) — L’écran Bibliothèque (/bibliotheque) décrit l’état des fichiers sur le disque (films et séries). Aucun déplacement n’est effectué sans action explicite : confirmation dans l’interface, puis appel API 
 - docs/medias.md — Médias — Pour le jeton TMDB, le suivi depuis Suivre et la correction d’identifiant, voir TMDB. Pour le partage entre instances, voir Hive.
 - docs/tmdb.md — TMDB — MediaTracker appelle l’API TMDB v4 avec un jeton de lecture (tmdbreadtoken) :
 - docs/jellyfin.md — Jellyfin — Exemple avec l’image linuxserver : /data/movies=/data/Films;/data/tvshows=/data/Séries.

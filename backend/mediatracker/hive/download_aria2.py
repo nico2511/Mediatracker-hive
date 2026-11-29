@@ -567,6 +567,10 @@ def enqueue_hive_download_match(
     item.source_available = True
     if item.state == "missing":
         item.state = "available"
+    from mediatracker.metro.instrument_phase3 import instrument_hive_station
+    from mediatracker.metro.record import safe_instrument
+
+    safe_instrument(instrument_hive_station, "RUC8", did_work=True, trigger="event")
     return row
 
 
@@ -612,6 +616,10 @@ def ensure_mint_for_download(
     if minted.content_size is not None and int(minted.content_size) > 0 and int(ctx.expected_size) == 0:
         ctx.expected_size = int(minted.content_size)
     ctx.updated_at = moment
+    from mediatracker.metro.instrument_phase3 import instrument_hive_station
+    from mediatracker.metro.record import safe_instrument
+
+    safe_instrument(instrument_hive_station, "RUC9", did_work=True, trigger="event")
     return minted
 
 

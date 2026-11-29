@@ -18,7 +18,61 @@ def test_env_overrides_update_image_and_github_repo(monkeypatch):
     monkeypatch.setenv("MEDIATRACKER_UPDATE_IMAGE", "ghcr.io/nico2511/mediatracker:latest")
     assert updates.update_image() == "ghcr.io/nico2511/mediatracker:latest"
     assert updates._parse_image_ref() == ("nico2511", "mediatracker")
+    assert updates._image_tag() == "latest"
     assert updates._github_repo_for_image() == "nico2511/MediaTracker"
+
+
+def test_image_tag_defaults_to_latest_without_suffix(monkeypatch):
+    monkeypatch.delenv("MEDIATRACKER_UPDATE_IMAGE", raising=False)
+    assert updates._image_tag() == "latest"
+    monkeypatch.setenv("MEDIATRACKER_UPDATE_IMAGE", "ghcr.io/nico2511/mediatracker:hive")
+    assert updates._image_tag() == "hive"
+
+
+def test_hive_tag_same_sha_not_marked_available(client, app, monkeypatch):
+    """Une instance :hive au même SHA que l'étiquette :hive ne doit pas voir « disponible »."""
+    del client
+    shared_sha = "aaaabbbbccccddddeeeeffff0000111122223333"
+    monkeypatch.setenv("MEDIATRACKER_UPDATE_IMAGE", "ghcr.io/nico2511/mediatracker:hive")
+    monkeypatch.setenv("MEDIATRACKER_GIT_SHA", shared_sha)
+    seen_tags: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "ghcr.io" and request.url.path == "/token":
+            return httpx.Response(200, json={"token": "registry-anon"})
+        if "/manifests/" in request.url.path:
+            seen_tags.append(request.url.path.rsplit("/", 1)[-1])
+            tag = seen_tags[-1]
+            if tag == "hive":
+                return httpx.Response(
+                    200,
+                    headers={"docker-content-digest": "sha256:hive"},
+                    json={
+                        "mediaType": "application/vnd.oci.image.index.v1+json",
+                        "annotations": {"org.opencontainers.image.revision": shared_sha},
+                    },
+                )
+            if tag == "latest":
+                return httpx.Response(
+                    200,
+                    headers={"docker-content-digest": "sha256:latest"},
+                    json={
+                        "mediaType": "application/vnd.oci.image.index.v1+json",
+                        "annotations": {
+                            "org.opencontainers.image.revision": "ffffffffffffffffffffffffffffffffffffffff"
+                        },
+                    },
+                )
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    db = app.state.session_factory()
+    try:
+        result = updates.check_for_update(db, app.state.settings, transport=transport)
+    finally:
+        db.close()
+    assert seen_tags == ["hive"]
+    assert result.available is False
 
 
 def test_anonymous_ghcr_pull_uses_registry_scope_without_basic_auth(client, app, monkeypatch):

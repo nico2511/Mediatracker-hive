@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _SCAN_SCRIPT = _REPO_ROOT / ".github" / "scripts" / "scan-secrets.py"
 _EXAMPLE_BLOCKED = "perso.invalid"
@@ -56,6 +58,7 @@ def test_blocked_domains_parsing_and_detection():
     ) == []
 
 
+@pytest.mark.skipif(not (_REPO_ROOT / ".git").is_dir(), reason="nécessite un dépôt git")
 def test_secret_scan_script_passes_on_repository():
     result = subprocess.run(
         [sys.executable, str(_SCAN_SCRIPT)],

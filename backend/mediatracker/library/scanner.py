@@ -123,6 +123,15 @@ def scan_library(
         from mediatracker.core.library_claims import reconcile_library_claims_after_scan
 
         reconcile_library_claims_after_scan(db, settings, moment)
+    from mediatracker.metro.instrument_phase3 import phase3_schedule
+    from mediatracker.metro.record import safe_instrument
+
+    safe_instrument(
+        phase3_schedule,
+        "BIB6",
+        did_work=bool(seen or matched or missing),
+        trigger="schedule",
+    )
     return ScanReport(
         seen=len(seen),
         matched=matched,
@@ -338,10 +347,10 @@ def bind_library_folder(
     tmdb_id: int,
     media_type: str,
     media: Media | None = None,
-) -> tuple[Path, Media, int]:
+) -> tuple[Path, Media, int, int | None]:
     """Stamp ``[tmdbid-N]`` on the folder and attach its videos. Nothing is queued."""
-    from mediatracker.core.library_plan import LibraryPlanError, _folder_title
-    from mediatracker.core.naming import sanitize
+    from mediatracker.core.library_plan import LibraryPlanError, _folder_title, rename_folder
+    from mediatracker.core.naming import canonical_folder_name, sanitize
 
     folder = folder.resolve()
     if not folder.is_dir():
@@ -379,19 +388,41 @@ def bind_library_folder(
         )
     elif media.tmdb_id is None:
         media.tmdb_id = tmdb_id
-    renamed = _retag_folder(folder, tmdb_id, title or folder.name, year, sanitize)
     root = movies if media_type == "film" else series
+    library_root = root.resolve()
+    rename_row = rename_folder(
+        db,
+        folder,
+        root=library_root,
+        media_type=media_type,
+        title=title or folder.name,
+        year=year,
+        tmdb_id=tmdb_id,
+    )
+    renamed = library_root / canonical_folder_name(title or folder.name, year, tmdb_id)
+    if not renamed.is_dir():
+        renamed = _retag_folder(folder, tmdb_id, title or folder.name, year, sanitize)
     attached = _attach_tree(
         db,
         media,
         renamed,
-        root.resolve(),
+        library_root,
         datetime.now(timezone.utc),
         bound=renamed.resolve(),
         skip=library_skip(storage_layout(db, settings)),
         settings=settings,
     )
-    return renamed, media, attached
+    if rename_row is not None:
+        from mediatracker.library.batch_journal import bind_detail, set_batch_meta
+
+        year = f" ({media.year})" if media.year else ""
+        set_batch_meta(
+            rename_row,
+            kind="bind",
+            title=f"{media.title}{year}",
+            detail=bind_detail(renamed.name, attached),
+        )
+    return renamed, media, attached, rename_row.id if rename_row is not None else None
 
 
 def _attach_tree(

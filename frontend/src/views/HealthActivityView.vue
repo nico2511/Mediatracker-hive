@@ -1,8 +1,23 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 
 import { api, userFacingApiError } from "../api";
+import {
+  blockBannerText,
+  formatPassCount,
+  formatPassSummary,
+  formatLastPassAt,
+  humanizeSubjectRef,
+} from "../metro/displayLabels";
+import { planPanPointerTargetBlocked } from "./metro/metroPlanPanGuard";
+import {
+  METRO_MAP_ZOOM_KEY,
+  METRO_MAP_ZOOM_DEFAULT,
+  readStoredMapZoom,
+  stationScrollPosition,
+} from "../metro/planScroll";
+import { exitRowStatsForStation, stationInterior } from "../metro/stationInterior";
 import type { MetroActivityBody, MetroLevel } from "../metro/types";
 import MetroEdgePanel from "./metro/MetroEdgePanel.vue";
 import MetroMapSvg from "./metro/MetroMapSvg.vue";
@@ -17,10 +32,20 @@ const loading = ref(true);
 const error = ref("");
 const body = ref<MetroActivityBody | null>(null);
 const level = ref<MetroLevel>(2);
-const selectedStationId = ref<string | null>("RNG5");
+const selectedStationId = ref<string | null>("DL1");
 const selectedEdgeId = ref<string | null>(null);
 const mobile = ref(false);
-const expandedLine = ref<string | null>("Rangement");
+const expandedLine = ref<string | null>(null);
+const selectedLineName = ref<string | null>(null);
+const planScrollRef = ref<HTMLElement | null>(null);
+const mapZoom = ref(METRO_MAP_ZOOM_DEFAULT);
+const panDrag = ref({
+  active: false,
+  startX: 0,
+  startY: 0,
+  scrollLeft: 0,
+  scrollTop: 0,
+});
 
 const graph = computed(() => body.value?.graph ?? null);
 const kpis = computed(() => body.value?.kpis);
@@ -75,10 +100,16 @@ const breadcrumb = computed(() => {
     return ["Réseau", "Lignes"];
   }
   if (level.value === 3) {
-    return ["Réseau", "Rangement", "Finalisation"];
+    const station = graph.value?.stations.find((row) => row.id === selectedStationId.value);
+    const line = station?.line ? lineDisplayName[station.line] ?? station.line : "Stations";
+    return ["Réseau", line, station?.label ?? "—"];
   }
   if (selectedEdgeId.value) {
-    return ["Réseau", "Stations", `C${selectedEdgeId.value.slice(1)}`];
+    const edge = graph.value?.edges.find((row) => row.id === selectedEdgeId.value);
+    const origin = graph.value?.stations.find((row) => row.id === edge?.origin);
+    const dest = graph.value?.stations.find((row) => row.id === edge?.dest);
+    const label = origin && dest ? `${origin.label} → ${dest.label}` : "Correspondance";
+    return ["Réseau", "Stations", label];
   }
   const station = graph.value?.stations.find((row) => row.id === selectedStationId.value);
   return ["Réseau", "Stations", station?.label ?? "—"];
@@ -92,22 +123,31 @@ const selectedEdge = computed(() =>
   graph.value?.edges.find((row) => row.id === selectedEdgeId.value) ?? null,
 );
 
+const selectedInterior = computed(() =>
+  stationInterior(graph.value, selectedStationId.value),
+);
+
+const canEnterInterior = computed(
+  () => Boolean(selectedStationId.value && selectedInterior.value?.has_interior),
+);
+
+const level3DisabledTitle =
+  "Choisissez une station pour voir ses mécanismes (toute station du réseau).";
+
+function stationHasInterior(stationId: string): boolean {
+  return Boolean(stationInterior(graph.value, stationId)?.has_interior);
+}
+
 const blockBanner = computed(() => {
   const blocks = body.value?.active_blocks ?? [];
   if (!blocks.length) {
     return "";
   }
-  const first = blocks[0]!;
-  const edge = first.edge_id ? `C${first.edge_id.slice(1)}` : "";
-  return `${blocks.length} blocage — ${first.blocked_by ?? first.station_id} depuis ${first.minutes} min${edge ? ` (${edge})` : ""}`;
+  return blockBannerText(blocks.length, blocks[0]!, graph.value);
 });
 
 function exitRowStats(edgeId: string) {
-  const stats = body.value?.rng5_exit_stats?.[edgeId];
-  return {
-    passes_24h: stats?.passes_24h ?? 0,
-    median_ms: stats?.median_ms ?? null,
-  };
+  return exitRowStatsForStation(body.value, selectedStationId.value, edgeId);
 }
 
 function formatDuration(ms: number | null | undefined): string {
@@ -143,6 +183,10 @@ async function load() {
   error.value = "";
   try {
     body.value = await api<MetroActivityBody>(`/api/v1/metro/activity?hours=${HOURS}`);
+    await nextTick();
+    if (!mobile.value && level.value <= 2) {
+      centerMapOnStation(selectedStationId.value ?? "DL1");
+    }
   } catch (err) {
     error.value = userFacingApiError(err, "Activité réseau indisponible.");
     body.value = null;
@@ -154,13 +198,15 @@ async function load() {
 function onSelectStation(id: string) {
   selectedEdgeId.value = null;
   selectedStationId.value = id;
+  const row = graph.value?.stations.find((station) => station.id === id);
+  if (row) {
+    selectedLineName.value = row.line;
+  }
   if (mobile.value) {
     void router.push({ name: "health-metro-station", params: { stationId: id } });
     return;
   }
-  if (id === "RNG5") {
-    level.value = 2;
-  }
+  void nextTick(() => centerMapOnStation(id));
 }
 
 function onSelectEdge(id: string) {
@@ -172,6 +218,7 @@ function onSelectEdge(id: string) {
 }
 
 function onSelectLine(lineName: string) {
+  selectedLineName.value = lineName;
   level.value = 2;
   selectedEdgeId.value = null;
   const line = graph.value?.lines.find((row) => row.name === lineName);
@@ -185,19 +232,117 @@ function onSelectLine(lineName: string) {
 }
 
 function enterStation() {
-  if (selectedStationId.value === "RNG5") {
-    level.value = 3;
+  const id = selectedStationId.value;
+  if (!id || !stationHasInterior(id)) {
+    return;
   }
+  if (mobile.value) {
+    void router.push({ name: "health-metro-interior", params: { stationId: id } });
+    return;
+  }
+  level.value = 3;
+}
+
+function onLevel3Click() {
+  if (!canEnterInterior.value) {
+    return;
+  }
+  if (mobile.value && selectedStationId.value) {
+    void router.push({
+      name: "health-metro-interior",
+      params: { stationId: selectedStationId.value },
+    });
+    return;
+  }
+  level.value = 3;
 }
 
 function syncMobile() {
   mobile.value = typeof window !== "undefined" && window.matchMedia("(max-width: 720px)").matches;
 }
 
+function fitMapZoom() {
+  const host = planScrollRef.value;
+  const width = graph.value?.view_box.width;
+  if (!host || !width) {
+    return;
+  }
+  mapZoom.value = Math.min(1, Math.max(0.32, (host.clientWidth - 20) / width));
+}
+
+function zoomMap(delta: number) {
+  mapZoom.value = Math.min(1.5, Math.max(0.32, mapZoom.value + delta));
+}
+
+function centerMapOnStation(stationId: string | null) {
+  const host = planScrollRef.value;
+  const g = graph.value;
+  if (!host || !g || !stationId || level.value > 2 || mobile.value) {
+    return;
+  }
+  const { left, top } = stationScrollPosition(
+    g,
+    stationId,
+    mapZoom.value,
+    host.clientWidth,
+    host.clientHeight,
+  );
+  host.scrollTo({ left, top, behavior: "smooth" });
+}
+
+function onPlanPointerDown(event: PointerEvent) {
+  const target = event.target as HTMLElement | null;
+  if (planPanPointerTargetBlocked(target)) {
+    return;
+  }
+  const host = planScrollRef.value;
+  if (!host) {
+    return;
+  }
+  panDrag.value = {
+    active: true,
+    startX: event.clientX,
+    startY: event.clientY,
+    scrollLeft: host.scrollLeft,
+    scrollTop: host.scrollTop,
+  };
+  host.setPointerCapture(event.pointerId);
+  host.classList.add("is-panning");
+}
+
+function onPlanPointerMove(event: PointerEvent) {
+  if (!panDrag.value.active) {
+    return;
+  }
+  const host = planScrollRef.value;
+  if (!host) {
+    return;
+  }
+  host.scrollLeft = panDrag.value.scrollLeft - (event.clientX - panDrag.value.startX);
+  host.scrollTop = panDrag.value.scrollTop - (event.clientY - panDrag.value.startY);
+}
+
+function onPlanPointerUp(event: PointerEvent) {
+  if (!panDrag.value.active) {
+    return;
+  }
+  panDrag.value.active = false;
+  const host = planScrollRef.value;
+  host?.releasePointerCapture(event.pointerId);
+  host?.classList.remove("is-panning");
+}
+
 onMounted(() => {
   syncMobile();
+  mapZoom.value = readStoredMapZoom();
   window.addEventListener("resize", syncMobile);
   void load();
+});
+
+watch(mapZoom, (value) => {
+  if (typeof sessionStorage !== "undefined") {
+    sessionStorage.setItem(METRO_MAP_ZOOM_KEY, String(value));
+  }
 });
 
 watch(
@@ -227,9 +372,10 @@ watch(
   () => route.query.station,
   (value) => {
     if (typeof value === "string" && value) {
-      level.value = 2;
       selectedStationId.value = value.toUpperCase();
       selectedEdgeId.value = null;
+      const parsed = Number(route.query.niveau);
+      level.value = parsed === 3 ? 3 : 2;
     }
   },
   { immediate: true },
@@ -285,17 +431,34 @@ watch(
             <button type="button" class="level-btn" data-testid="metro-level-1" :class="{ on: level === 1 }" @click="level = 1; selectedEdgeId = null">
               <span class="n">1</span>Lignes
             </button>
-            <button type="button" class="level-btn" data-testid="metro-level-2" :class="{ on: level === 2 }" @click="level = 2; selectedEdgeId = null; selectedStationId = 'RNG5'">
+            <button type="button" class="level-btn" data-testid="metro-level-2" :class="{ on: level === 2 }" @click="level = 2; selectedEdgeId = null">
               <span class="n">2</span>Stations
             </button>
-            <button type="button" class="level-btn" data-testid="metro-level-3" :class="{ on: level === 3 }" @click="level = 3; selectedStationId = 'RNG5'; selectedEdgeId = null">
+            <button
+              type="button"
+              class="level-btn"
+              data-testid="metro-level-3"
+              :class="{ on: level === 3 }"
+              :disabled="!canEnterInterior"
+              :aria-disabled="!canEnterInterior"
+              :title="!canEnterInterior ? level3DisabledTitle : undefined"
+              @click="onLevel3Click"
+            >
               <span class="n">3</span>Mécanismes
             </button>
           </div>
           <nav class="crumbs" aria-label="Fil d'Ariane">
-            <span v-for="(part, index) in breadcrumb" :key="part">
+            <span v-for="(part, index) in breadcrumb" :key="`${part}-${index}`">
               <span v-if="index" class="sep">›</span>
-              <span :class="{ cur: index === breadcrumb.length - 1 }">{{ part }}</span>
+              <button
+                v-if="index === breadcrumb.length - 1 && selectedStationId && level === 2"
+                type="button"
+                class="crumb-btn cur"
+                @click="centerMapOnStation(selectedStationId)"
+              >
+                {{ part }}
+              </button>
+              <span v-else :class="{ cur: index === breadcrumb.length - 1 }">{{ part }}</span>
             </span>
           </nav>
         </div>
@@ -317,28 +480,66 @@ watch(
       </div>
 
       <div v-if="!mobile" class="net-grid" :class="{ 'wide-panel': Boolean(selectedEdgeId) }">
-        <div class="plan">
-          <MetroMapSvg
+        <div
+          ref="planScrollRef"
+          class="plan plan-scroll"
+          data-testid="metro-plan-scroll"
+          @pointerdown="onPlanPointerDown"
+          @pointermove="onPlanPointerMove"
+          @pointerup="onPlanPointerUp"
+          @pointercancel="onPlanPointerUp"
+        >
+          <div v-if="level <= 2" class="plan-zoom-toolbar" role="toolbar" aria-label="Zoom du plan">
+            <button type="button" class="button-link" @click="zoomMap(-0.08)">−</button>
+            <button type="button" class="button-link" @click="fitMapZoom">Ajuster</button>
+            <button type="button" class="button-link" @click="zoomMap(0.08)">+</button>
+            <span class="map-zoom-readout" data-testid="map-zoom-level" aria-hidden="true">{{
+              mapZoom.toFixed(2)
+            }}</span>
+          </div>
+          <div
             v-if="level <= 2"
-            :graph="graph"
-            :level="level"
-            :lit-edges="litEdges"
-            :selected-station-id="selectedStationId"
-            :selected-edge-id="selectedEdgeId"
-            :dim-others="Boolean(selectedEdgeId)"
-            :edge-hits="body.edge_hits"
-            :level1-edges="level1Edges"
-            @select-station="onSelectStation"
-            @select-edge="onSelectEdge"
-            @select-line="onSelectLine"
-          />
-          <section v-else class="interior">
-            <h2>Intérieur de la station Finalisation</h2>
+            class="plan-zoom-stage"
+            :style="{
+              width: `${(graph.view_box.width ?? 1000) * mapZoom}px`,
+              height: `${(graph.view_box.height ?? 800) * mapZoom}px`,
+            }"
+          >
+            <div
+              class="plan-zoom-inner"
+              :style="{
+                width: `${graph.view_box.width}px`,
+                transform: `scale(${mapZoom})`,
+              }"
+            >
+              <MetroMapSvg
+                :graph="graph"
+                :level="level"
+                :lit-edges="litEdges"
+                :selected-station-id="selectedStationId"
+                :selected-edge-id="selectedEdgeId"
+                :dim-others="Boolean(selectedEdgeId || selectedStationId)"
+                :selected-line-name="selectedLineName ?? selectedStation?.line ?? null"
+                :edge-hits="body.edge_hits"
+                :level1-edges="level1Edges"
+                @select-station="onSelectStation"
+                @select-edge="onSelectEdge"
+                @select-line="onSelectLine"
+              />
+            </div>
+          </div>
+          <section v-else-if="selectedInterior?.has_interior" class="interior">
+            <h2>Intérieur de la station {{ selectedStation?.label ?? "—" }}</h2>
             <div class="chain" role="list">
-              <article v-for="mech in graph.rng5_mechanisms" :key="mech.id" class="mech" :class="{ pole: mech.pole }">
+              <article
+                v-for="mech in selectedInterior.mechanisms"
+                :key="mech.id"
+                class="mech"
+                :class="{ pole: mech.pole }"
+              >
                 <span class="dot" aria-hidden="true" />
                 <b>{{ mech.label }}</b>
-                <span class="m">{{ mech.id }} · {{ mech.code }}</span>
+                <span class="m" :title="mech.id">{{ mech.code }}</span>
               </article>
             </div>
             <table class="tbl exits-table">
@@ -351,13 +552,24 @@ watch(
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="exit in graph.rng5_exits" :key="exit.order" :class="{ anom: exit.anomaly }">
+                <tr
+                  v-for="exit in selectedInterior.exits"
+                  :key="exit.order"
+                  :class="{ anom: exit.anomaly }"
+                >
                   <td>{{ exit.order }}</td>
                   <td>
                     {{ exit.display_dest ?? exit.dest }}
                     <span class="hint">{{ exit.edge_id }}</span>
                   </td>
-                  <td class="r">{{ exitRowStats(exit.edge_id).passes_24h }}</td>
+                  <td class="r">
+                    {{
+                      formatPassCount(
+                        exitRowStats(exit.edge_id).passes_24h,
+                        Boolean(selectedStation?.instrumented),
+                      )
+                    }}
+                  </td>
                   <td class="r">{{ formatDuration(exitRowStats(exit.edge_id).median_ms) }}</td>
                 </tr>
               </tbody>
@@ -398,26 +610,42 @@ watch(
             median_ms: body.station_stats[selectedStation.id]?.median_ms ?? null,
             last_subject_ref: body.station_stats[selectedStation.id]?.last_subject_ref ?? null,
           }"
+          :has-interior="stationHasInterior(selectedStation.id)"
           :outbound="(body.station_details[selectedStation.id]?.outbound as any) ?? []"
           @enter="enterStation"
+          @focus-on-map="centerMapOnStation(selectedStation?.id ?? null)"
         />
-        <aside v-else-if="level === 3" class="side panel" data-testid="metro-finalisation-panel">
-          <p class="kick">Finalisation · niveau 3</p>
+        <aside
+          v-else-if="level === 3 && selectedStationId"
+          class="side panel"
+          data-testid="metro-interior-panel"
+        >
+          <p class="kick">{{ selectedStation?.label ?? selectedStationId }} · niveau 3</p>
           <h2>Correspondances en sortie</h2>
           <div class="links">
             <div
-              v-for="row in (body.station_details.RNG5?.outbound as any) ?? []"
+              v-for="row in (body.station_details[selectedStationId]?.outbound as any) ?? []"
               :key="row.edge_id"
               class="link-row"
               :class="{ lit: row.lit, bad: row.kind === 'bloque' }"
             >
               <span>{{ row.dest_line }} · {{ row.dest_label }}</span>
-              <span class="n">{{ row.untraceable ? "?" : row.passes_24h }}</span>
+              <span class="n">{{
+                row.untraceable
+                  ? "?"
+                  : formatPassCount(row.passes_24h, Boolean(selectedStation?.instrumented))
+              }}</span>
             </div>
           </div>
           <h3>Dernier passage enregistré</h3>
-          <p class="hint" v-if="body.station_stats.RNG5?.last_subject_ref">
-            {{ body.station_stats.RNG5.last_subject_ref }}
+          <p class="hint">
+            {{ formatLastPassAt(body.station_stats[selectedStationId]?.last_at) }}
+            <template v-if="body.station_stats[selectedStationId]?.last_subject_ref">
+              · {{ humanizeSubjectRef(body.station_stats[selectedStationId]?.last_subject_ref) }}
+              <span class="code">{{
+                body.station_stats[selectedStationId]?.last_subject_ref
+              }}</span>
+            </template>
           </p>
           <button type="button" class="button-link" @click="level = 2">Remonter au niveau 2</button>
         </aside>
@@ -425,21 +653,6 @@ watch(
 
       <section v-else class="metro-mobile stack">
         <p class="lvl-chip">Niveau {{ level }} · stations</p>
-        <div class="mini plan">
-          <MetroMapSvg
-            :graph="graph"
-            :level="1"
-            :lit-edges="litEdges"
-            :selected-station-id="selectedStationId"
-            :selected-edge-id="null"
-            :dim-others="false"
-            :edge-hits="body.edge_hits"
-            :level1-edges="level1Edges"
-            @select-station="onSelectStation"
-            @select-edge="onSelectEdge"
-            @select-line="onSelectLine"
-          />
-        </div>
         <div v-for="line in graph.lines" :key="line.name" class="acc-line">
           <button
             type="button"
@@ -451,24 +664,31 @@ watch(
             <span class="meta">{{ lineSummary(line.name) }}</span>
           </button>
           <div v-if="expandedLine === line.name" class="acc-b">
-            <div
+            <template
               v-for="station in graph.stations.filter((s) => s.line === line.name)"
               :key="station.id"
-              class="st-row"
             >
-              <span>{{ station.label }}</span>
-              <span class="c">
-                {{ body.station_stats[station.id]?.passes_24h ?? 0 }} passages
-              </span>
-            </div>
-            <button
-              v-if="line.name === 'Rangement'"
-              type="button"
-              class="button"
-              @click="onSelectStation('RNG5')"
-            >
-              Entrer dans Finalisation — niveau 3
-            </button>
+              <div class="st-row">
+                <span class="st-name">{{ station.label }}</span>
+                <span class="st-meta">
+                  {{
+                    formatPassSummary(
+                      body.station_stats[station.id]?.passes_24h ?? 0,
+                      station.instrumented,
+                    )
+                  }}
+                </span>
+              </div>
+              <button
+                v-if="stationHasInterior(station.id)"
+                type="button"
+                class="button compact"
+                :data-testid="`metro-enter-${station.id}`"
+                @click="onSelectStation(station.id); enterStation()"
+              >
+                Entrer
+              </button>
+            </template>
           </div>
         </div>
         <p class="note-foot">Lecture seule.</p>

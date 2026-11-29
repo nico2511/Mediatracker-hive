@@ -31,10 +31,16 @@ class Principal:
 
 
 def get_db(request: Request):
-    session = request.app.state.session_factory()
+    factory = request.app.state.session_factory
+    from mediatracker.metro.record import flush_pass_buffer, load_pass_collection_flag, set_pass_factory
+
+    load_pass_collection_flag(factory)
+    set_pass_factory(factory)
+    session = factory()
     try:
         yield session
     finally:
+        flush_pass_buffer(factory)
         session.close()
 
 

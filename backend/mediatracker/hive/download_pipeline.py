@@ -377,6 +377,10 @@ def maybe_refresh_hive_grant(
         except Aria2Error:
             pass
     scrub_hive_grant_from_session_file(Path(settings.config_dir) / "aria2.session")
+    from mediatracker.metro.instrument_phase3 import instrument_hive_station
+    from mediatracker.metro.record import safe_instrument
+
+    safe_instrument(instrument_hive_station, "RUC12", did_work=True)
     return True
 
 

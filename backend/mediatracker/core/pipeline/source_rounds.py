@@ -1,4 +1,4 @@
-"""Délais croissants entre deux tours complets des sources (option C)."""
+"""Délais croissants entre deux tours complets des sources vides."""
 
 from __future__ import annotations
 
@@ -7,7 +7,14 @@ from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
 
 from mediatracker.config import Settings
-from mediatracker.core.pipeline.constants import BACKOFFS, REDISCOVER, REDISCOVER_MESSAGE
+from mediatracker.core.pipeline.constants import (
+    BACKOFFS,
+    REDISCOVER,
+    REDISCOVER_MESSAGE,
+    SOURCE_SEARCH_EXHAUSTED,
+    SOURCE_SEARCH_TIMEOUT,
+    french_error,
+)
 from mediatracker.core.pipeline.download_pass_errors import _PASS_ATTR, _PassVerdict
 from mediatracker.core.pipeline.jobs import _aware, _fast_source_poll, _throttle_poll
 from mediatracker.db.models import Download, Media
@@ -23,7 +30,10 @@ def source_round_delay(completed_rounds: int) -> timedelta:
 
 
 def reset_source_rounds(row: Download) -> None:
+    had_rounds = int(row.source_rounds or 0) > 0
     row.source_rounds = 0
+    if had_rounds and row.state != "failed":
+        row.finished_at = None
 
 
 def is_poll_style_empty_pass(row: Download, code: str) -> bool:
@@ -51,6 +61,23 @@ def requeue_allowed_after_failure(row: Download, now: datetime, *, fresh_links: 
     return now >= finished + source_round_delay(rounds)
 
 
+def rediscover_anchor(row: Download) -> datetime | None:
+    """Horodatage du premier tour vide après mise à jour (``finished_at``, pas ``created_at``)."""
+    if int(row.source_rounds or 0) <= 0:
+        return None
+    return _aware(row.finished_at)
+
+
+def source_search_timed_out(row: Download, now: datetime) -> bool:
+    rounds = int(row.source_rounds or 0)
+    if rounds <= 0:
+        return False
+    anchor = rediscover_anchor(row)
+    if anchor is None:
+        return False
+    return now >= anchor + SOURCE_SEARCH_TIMEOUT
+
+
 def schedule_after_empty_source_round(
     db: Session,
     row: Download,
@@ -60,11 +87,23 @@ def schedule_after_empty_source_round(
     *,
     fast_wawacity_poll: bool,
 ) -> None:
+    if source_search_timed_out(row, now):
+        from mediatracker.core.pipeline.jobs import _fail
+
+        _fail(
+            db,
+            row,
+            SOURCE_SEARCH_EXHAUSTED,
+            french_error(SOURCE_SEARCH_EXHAUSTED, None),
+            now,
+        )
+        return
+    if _aware(row.finished_at) is None:
+        row.finished_at = now
     row.source_rounds = int(row.source_rounds or 0) + 1
     row.state = "pending"
     row.error_code = REDISCOVER
     row.error = REDISCOVER_MESSAGE
-    row.finished_at = None
     row.handle = None
     row.attempt_started_at = None
     row.next_retry_at = now + source_round_delay(row.source_rounds)

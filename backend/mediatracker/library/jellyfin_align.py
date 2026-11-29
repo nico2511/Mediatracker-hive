@@ -28,7 +28,6 @@ from mediatracker.db.models import (
     JellyfinLibraryItem,
     JellyfinWatchSnapshot,
     LibraryFile,
-    LibraryRename,
     Link,
     Media,
     MediaItem,
@@ -249,6 +248,7 @@ def apply_renames(
     fresh["applied"] = True
     fresh["moved"] = moved["count"]
     fresh["refresh"] = moved["refresh"]
+    fresh["rename_id"] = moved.get("rename_id")
     fresh["message"] = (
         "Rangement appliqué. Jellyfin est rafraîchi sur les nouveaux chemins."
         if moved["count"]
@@ -267,7 +267,7 @@ def commit_renames(
     """Snapshot watched state, rename, then a targeted refresh. The worker waits for the scan."""
     moves = [move for move in moves if different_tmdb_ids(move["src"], move["dest"]) is None]
     if not moves:
-        return {"count": 0, "refresh": None}
+        return {"count": 0, "refresh": None, "rename_id": None}
     _snapshot_moves(db, moves, now)
     applied: list[dict[str, str]] = []
     journal: list[dict[str, str]] = []
@@ -277,9 +277,29 @@ def commit_renames(
     except OSError as exc:
         _rollback_paths(applied)
         raise AlignError("MOVE", "Déplacement impossible.") from exc
+    rename_id: int | None = None
     if journal:
-        db.add(LibraryRename(created_at=now, moves=journal))
-        db.flush()
+        from mediatracker.library.batch_journal import create_batch
+
+        headline = "Jellyfin"
+        sample = moves[0] if moves else {}
+        media_id = sample.get("media_id")
+        if media_id is not None:
+            media = db.get(Media, int(media_id))
+            if media is not None:
+                headline = f"{media.title} ({media.year})" if media.year else media.title
+        row = create_batch(
+            db,
+            journal,
+            kind="jellyfin",
+            title=headline,
+            detail=(
+                f"{len(journal)} fichier{'s' if len(journal) != 1 else ''} "
+                f"renommé{'s' if len(journal) != 1 else ''}"
+            ),
+            moment=now,
+        )
+        rename_id = row.id
         from mediatracker.core.cleanup_classify import request_classify
 
         request_classify(db, settings)
@@ -290,7 +310,7 @@ def commit_renames(
         _put(db, ALIGN_PENDING, "1", now)
         _put(db, ALIGN_SAW, "", now)
         _put(db, REFRESH_FIRED, now.isoformat(), now)
-    return {"count": len(journal), "refresh": refresh}
+    return {"count": len(journal), "refresh": refresh, "rename_id": rename_id}
 
 
 def trigger_refresh(client: JellyfinClient, db: Session, settings: Settings, moves: list[dict]) -> str:
@@ -472,6 +492,11 @@ def build_report(db: Session, settings: Settings) -> dict:
     rows = list(db.scalars(select(JellyfinLibraryItem)).all())
     medias = list(db.scalars(select(Media)).all())
     views = _views(rows)
+    media_views: dict[int, list[_View]] = {}
+    for view in views:
+        hits = _match_fiches(medias, view)
+        if len(hits) == 1:
+            media_views.setdefault(hits[0].id, []).append(view)
     by_series: dict[str, list[JellyfinLibraryItem]] = {}
     for row in rows:
         if row.item_type in {"Episode", "Movie"} and row.series_id:
@@ -504,6 +529,10 @@ def build_report(db: Session, settings: Settings) -> dict:
         if len(hits) != 1:
             continue
         media = hits[0]
+        siblings = media_views.get(media.id, [view])
+        canonical = _canonical_jellyfin_view(media, siblings)
+        if view.jellyfin_id != canonical.jellyfin_id:
+            continue
         links = _links_for(db, media, by_series.get(view.jellyfin_id, []), view)
         decision = _decision(media, view)
         if decision == "push":
@@ -663,6 +692,15 @@ def _keeper(hits: list[Media]) -> Media:
     if linked:
         return min(linked, key=lambda row: row.id)
     return min(hits, key=lambda row: row.id)
+
+
+def _canonical_jellyfin_view(media: Media, candidates: list[_View]) -> _View:
+    linked = (media.jellyfin_series_id or "").strip()
+    if linked:
+        for view in candidates:
+            if view.jellyfin_id == linked:
+                return view
+    return min(candidates, key=lambda row: row.jellyfin_id)
 
 
 def _links_for(db: Session, media: Media, episodes: list[JellyfinLibraryItem], view: _View) -> list[_LinkPlan]:

@@ -277,6 +277,11 @@ def purge_expired(db: Session, settings: Settings, now: datetime) -> int:
         _unlink_trash(Path(row.trash_path), trash)
         row.purged_at = now
         count += 1
+    if count:
+        from mediatracker.metro.instrument_phase3 import instrument_corbeille
+        from mediatracker.metro.record import safe_instrument
+
+        safe_instrument(instrument_corbeille, "CRB4", did_work=True)
     return count
 
 

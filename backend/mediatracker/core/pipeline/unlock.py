@@ -151,7 +151,8 @@ def _debrid_hoster_preference(debrid, preference: list[str]) -> list[str]:
         return preference
     try:
         return list(reorder(preference))
-    except Exception:
+    except Exception as exc:
+        logger.warning("Réordonnancement hébergeur ignoré pour ce cycle : %s", exc)
         return preference
 
 
@@ -228,7 +229,39 @@ def _attempt_bypass_profile_links(
             "rank": attempt_profile_rank,
         }
     preference = _debrid_hoster_preference(debrid, preference)
+    from mediatracker.core.hosters import hoster_is_blocked
+    from mediatracker.core.pipeline.jobs import _fail
+    from mediatracker.core.selection import hoster_rank
+
+    links.sort(key=lambda link: (hoster_rank(link.hoster or "", preference), link.id or 0))
     for link in links:
+        if hoster_is_blocked(link.hoster or ""):
+            logger.info(
+                "Lien manuel ignoré (hébergeur bloqué) : job=%s lien=%s hébergeur=%s",
+                row.id,
+                link.id,
+                link.hoster,
+            )
+            record_failed(
+                db,
+                row,
+                media,
+                item,
+                reason="Hébergeur refusé par l'application.",
+                now=now,
+                link=link,
+            )
+            _remember_skip(row, link.id)
+            if row.link_id == link.id:
+                _fail(
+                    db,
+                    row,
+                    "LINK_HOST_NOT_SUPPORTED",
+                    french_error("LINK_HOST_NOT_SUPPORTED", None),
+                    now,
+                )
+                return "blocked"
+            continue
         if link.kind in {"magnet", "torrent"} and manual_provider_link(link):
             if debrid is None or not hasattr(debrid, "upload_magnet"):
                 record_failed(
@@ -407,7 +440,9 @@ def _attempt_bypass_profile_links(
                         now,
                         defer_final=defer_final,
                     )
-                    if action in {"exhausted", "failed"}:
+                    if action == "failed":
+                        return "waiting"
+                    if action == "exhausted":
                         _remember_skip(row, link.id)
                         row.link_id = None
                         last_code = exc.code
@@ -1658,11 +1693,17 @@ def _from_episode_source(
         _journal_source_attempt(db, row, media, item, source_type, issue="found", link_count=len(candidates), now=now)
         return (link, direct_url, filename, size, hoster_url)
     if rejected:
+        from mediatracker.core.magnet_wait import abandon_magnet_wait, clear_magnet_wait_flags, is_magnet_wait
+
+        if is_magnet_wait(row):
+            abandon_magnet_wait(debrid, row)
+        clear_magnet_wait_flags(row)
+        row.debrid_magnet_id = None
+        row.link_id = None
+        row.next_retry_at = None
         row.error_code = "DISCONTINUED"
         row.error = french_error("DISCONTINUED", row.error)
-        # The rejection already committed a backoff. Keep it if this fail commit is lost.
-        if _aware(row.next_retry_at) is None or _aware(row.next_retry_at) <= now:
-            row.next_retry_at = now + COMET_BACKOFFS[0]
+        row.state = "pending"
     return None
 
 

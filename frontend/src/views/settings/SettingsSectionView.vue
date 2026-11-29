@@ -149,15 +149,8 @@ const fallbackMessage = ref("");
 const fallbackSaving = ref(false);
 const fallbackPanelStatus = ref<"loading" | "ready" | "error">("loading");
 const fallbackPanelLoadError = ref("");
-const libraryEnabled = ref(true);
-const libraryAutoFollow = ref(false);
 const completedAction = ref("archive");
 const pushWatched = ref(false);
-const autoRename = ref(false);
-const mediaPath = ref("");
-const moviesPath = ref("");
-const seriesPath = ref("");
-const downloadsPath = ref("");
 const trashPath = ref("");
 const storageHint = ref({
   media_dir: "/data/media",
@@ -168,7 +161,6 @@ const storageHint = ref({
   backups_dir: "",
   warning: "",
 });
-const libraryHours = ref<number | undefined>(undefined);
 const values = reactive<Record<string, number | undefined>>({
   scan_interval_min: undefined,
   scan_air_window_days: undefined,
@@ -232,7 +224,6 @@ const groupSeconds = ref<number | undefined>(undefined);
 const quietStart = ref("");
 const quietEnd = ref("");
 const autoDeleteEnabled = ref(true);
-const incompleteCleanup = ref(false);
 const autoDays = ref<number | undefined>(undefined);
 const noticeHours = ref<number | undefined>(undefined);
 const trashDays = ref<number | undefined>(undefined);
@@ -248,7 +239,7 @@ const notifyError = ref("");
 const targetNotes = ref<Record<number, { ok: boolean; message: string }>>({});
 const cleanupMessage = ref("");
 const cleanupError = ref("");
-type CorbeilleSavedBlock = "contenu" | "duree" | "auto-delete" | "incomplets" | "conservation";
+type CorbeilleSavedBlock = "contenu" | "duree" | "auto-delete" | "conservation";
 const lastSavedCorbeilleBlock = ref<CorbeilleSavedBlock | null>(null);
 
 function beginCorbeilleFeedback(block: CorbeilleSavedBlock) {
@@ -360,29 +351,8 @@ async function applySettingsBody(body: Awaited<ReturnType<typeof fetchSettings>>
     if (row.key === "film_trigger_us_digital" && typeof row.value === "boolean") {
       filmTriggerUsDigital.value = row.value;
     }
-    if (row.key === "library_scan_enabled" && typeof row.value === "boolean") {
-      libraryEnabled.value = row.value;
-    }
-    if (row.key === "media_dir" && typeof row.value === "string") {
-      mediaPath.value = row.value;
-    }
-    if (row.key === "library_movies_path" && typeof row.value === "string") {
-      moviesPath.value = row.value;
-    }
-    if (row.key === "library_series_path" && typeof row.value === "string") {
-      seriesPath.value = row.value;
-    }
-    if (row.key === "downloads_dir" && typeof row.value === "string") {
-      downloadsPath.value = row.value;
-    }
     if (row.key === "trash_dir" && typeof row.value === "string") {
       trashPath.value = row.value;
-    }
-    if (row.key === "library_scan_interval_hours") {
-      const n = resolvedSettingNumber(row);
-      if (n !== undefined) {
-        libraryHours.value = n;
-      }
     }
     if (row.key === "jellyfin_url" && typeof row.value === "string") {
       jellyfinUrl.value = row.value;
@@ -420,9 +390,6 @@ async function applySettingsBody(body: Awaited<ReturnType<typeof fetchSettings>>
     }
     if (row.key === "notify_quiet_end" && typeof row.value === "string") {
       quietEnd.value = row.value;
-    }
-    if (row.key === "incomplete_cleanup_enabled" && typeof row.value === "boolean") {
-      incompleteCleanup.value = row.value;
     }
     if (row.key === "auto_delete_enabled" && typeof row.value === "boolean") {
       autoDeleteEnabled.value = row.value;
@@ -463,17 +430,11 @@ async function applySettingsBody(body: Awaited<ReturnType<typeof fetchSettings>>
     if (row.key === "auto_download_default" && typeof row.value === "boolean") {
       autoDownloadDefault.value = row.value;
     }
-    if (row.key === "library_auto_follow" && typeof row.value === "boolean") {
-      libraryAutoFollow.value = row.value;
-    }
     if (row.key === "downloads_completed_action" && typeof row.value === "string") {
       completedAction.value = row.value;
     }
     if (row.key === "jellyfin_push_watched" && typeof row.value === "boolean") {
       pushWatched.value = row.value;
-    }
-    if (row.key === "jellyfin_auto_rename" && typeof row.value === "boolean") {
-      autoRename.value = row.value;
     }
     if (row.key === "tmdb_read_token") tmdbSet.value = row.set;
     if (row.key === "ghcr_read_token") ghcrSet.value = row.set;
@@ -649,14 +610,7 @@ async function save() {
         ...values,
         scan_ongoing_only: ongoing.value,
         film_trigger_us_digital: filmTriggerUsDigital.value,
-        library_scan_enabled: libraryEnabled.value,
-        media_dir: mediaPath.value,
-        library_movies_path: moviesPath.value,
-        library_series_path: seriesPath.value,
-        downloads_dir: downloadsPath.value,
-        library_scan_interval_hours: libraryHours.value,
         auto_download_default: autoDownloadDefault.value,
-        library_auto_follow: libraryAutoFollow.value,
       },
     });
     message.value = "Enregistré.";
@@ -705,7 +659,6 @@ async function saveJellyfin() {
     jellyfin_path_prefix: jellyfinPrefix.value,
     jellyfin_path_map: jellyfinMap.value,
     jellyfin_push_watched: pushWatched.value,
-    jellyfin_auto_rename: autoRename.value,
   };
   if (jellyfinPoll.value != null) {
     values.jellyfin_poll_interval_min = jellyfinPoll.value;
@@ -882,18 +835,6 @@ async function saveAutoDeleteSettings() {
         auto_delete_days: autoDays.value,
         cleanup_notice_hours: noticeHours.value,
       },
-    });
-    cleanupMessage.value = "Enregistré.";
-  } catch (err) {
-    cleanupError.value = userFacingApiError(err, "Enregistrement impossible.");
-  }
-}
-
-async function saveIncompleteCleanupSettings() {
-  beginCorbeilleFeedback("incomplets");
-  try {
-    await patchSettings({
-      values: { incomplete_cleanup_enabled: incompleteCleanup.value },
     });
     cleanupMessage.value = "Enregistré.";
   } catch (err) {
@@ -2073,69 +2014,9 @@ async function saveProfileFallback() {
                 région du catalogue TMDB et celle des États-Unis (numérique seulement).
               </span>
             </label>
-            <label>
-              <span>Dossier médias</span>
-              <input v-model="mediaPath" placeholder="/data/media" />
-              <span class="hint">En vigueur : <code>{{ storageHint.media_dir }}</code>. Vide : base des films et des séries.</span>
-            </label>
-            <label>
-              <span>Dossier des films</span>
-              <input v-model="moviesPath" placeholder="/data/media/Films" />
-              <span class="hint">En vigueur : <code>{{ storageHint.movies_dir }}</code>. Vide pour revenir au défaut. Accents acceptés.</span>
-            </label>
-            <label>
-              <span>Dossier des séries</span>
-              <input v-model="seriesPath" placeholder="/data/media/Series" />
-              <span class="hint">En vigueur : <code>{{ storageHint.series_dir }}</code>. Vide pour revenir au défaut. Accents acceptés.</span>
-            </label>
-            <label>
-              <span>Téléchargements</span>
-              <input v-model="downloadsPath" placeholder="/data/downloads" />
-              <span class="hint">En vigueur : <code>{{ storageHint.downloads_dir }}</code>. Même disque que les bibliothèques.</span>
-            </label>
-            <p v-if="storageHint.warning" class="error">{{ storageHint.warning }}</p>
             <p class="hint">
-              Dossier et durée de la corbeille :
-              <RouterLink to="/reglages/corbeille">voir Corbeille</RouterLink>.
-            </p>
-            <label>
-              <span>Repasse de la bibliothèque (heures)</span>
-              <input
-                v-model.number="libraryHours"
-                type="number"
-                :min="settingBoundMin(settingsRows, 'library_scan_interval_hours', 1)"
-                :max="settingBoundMax(settingsRows, 'library_scan_interval_hours', 168)"
-                required
-              />
-              <span class="hint">
-                {{
-                  hintWithDefaultUnit(
-                    settingsRows,
-                    "library_scan_interval_hours",
-                    "h",
-                    "Une repasse a aussi lieu après chaque fichier déposé.",
-                  )
-                }}
-              </span>
-            </label>
-            <label>
-              <span>Repasse automatique</span>
-              <select v-model="libraryEnabled">
-                <option :value="true">Oui</option>
-                <option :value="false">Non</option>
-              </select>
-            </label>
-            <label>
-              <span>Suivre automatiquement après identification</span>
-              <select v-model="libraryAutoFollow">
-                <option :value="false">Non</option>
-                <option :value="true">Oui</option>
-              </select>
-              <span class="hint">Par défaut, identifier un dossier le relie à TMDB sans le suivre.</span>
-            </label>
-            <p class="hint">
-              Action après téléchargement terminé :
-              <RouterLink to="/reglages/corbeille">voir Corbeille</RouterLink>.
+              Chemins disque, repasse de la bibliothèque, auto-suivi, renommage Jellyfin et incomplets :
+              <RouterLink to="/reglages/bibliotheque">Réglages › Bibliothèque</RouterLink>.
             </p>
             <div v-if="!maskDownloadFeatures" class="stack">
               <label class="switch-line">
@@ -2214,17 +2095,9 @@ async function saveProfileFallback() {
               <input v-model="jellyfinPrefix" placeholder="/srv/media" />
               <span class="hint">Encore lu si la correspondance ne couvre pas le chemin. Sinon laissez vide.</span>
             </label>
-            <label class="switch-line">
-              <span>Renommage automatique</span>
-              <span class="switch">
-                <input v-model="autoRename" type="checkbox" />
-                <span class="switch-ui" aria-hidden="true"></span>
-              </span>
-            </label>
             <p class="hint">
-              Désactivé par défaut. Quand il est activé, les dossiers déjà identifiés par Jellyfin sont renommés
-              sans validation. L'aperçu reste disponible. Après un renommage, Jellyfin est rafraîchi et un « vu »
-              perdu est restauré.
+              Renommage automatique :
+              <RouterLink to="/reglages/bibliotheque">Réglages › Bibliothèque</RouterLink>.
             </p>
             <label>
               <span>Pousser un vu manuel vers Jellyfin</span>
@@ -2592,23 +2465,13 @@ async function saveProfileFallback() {
 
       <article class="panel stack" data-testid="corbeille-bloc-incomplets">
         <h3 class="settings-subsection-title">Téléchargements incomplets</h3>
-        <form class="stack" @submit.prevent="saveIncompleteCleanupSettings">
-          <label>
-            <span>Incomplets automatiques</span>
-            <select v-model="incompleteCleanup">
-              <option :value="false">Non</option>
-              <option :value="true">Oui</option>
-            </select>
-            <span class="hint">
-              Après l'aperçu dans Bibliothèque. Les orphelins déjà en bibliothèque, les fichiers minuscules
-              et les contrôles aria2 partent à la corbeille. Les autres incomplets restent
-              {{ fixedRetentionDays?.incomplete_orphan_keep_days ?? "—" }} jour(s).
-            </span>
-          </label>
-          <p v-if="cleanupError && lastSavedCorbeilleBlock === 'incomplets'" class="error">{{ cleanupError }}</p>
-          <p v-if="cleanupMessage && lastSavedCorbeilleBlock === 'incomplets'" class="settings-saved">{{ cleanupMessage }}</p>
-          <button type="submit">{{ saveSettingsLabel() }}</button>
-        </form>
+        <p class="hint">
+          Activer ou couper le nettoyage automatique :
+          <RouterLink to="/reglages/bibliotheque">Réglages › Bibliothèque</RouterLink>.
+          Les orphelins déjà en bibliothèque, les fichiers minuscules et les contrôles aria2 partent à la corbeille
+          lorsque c'est activé. Les autres incomplets restent
+          {{ fixedRetentionDays?.incomplete_orphan_keep_days ?? "—" }} jour(s).
+        </p>
       </article>
 
       <article class="panel stack" data-testid="corbeille-bloc-conservation">

@@ -1584,7 +1584,13 @@ def refresh_library_claims(
             scoped.append(item)
     if not scoped:
         return False
-    return _reconcile_absent_files(db, media, scoped, settings, now, local=local, fast_local=True)
+    result = _reconcile_absent_files(db, media, scoped, settings, now, local=local, fast_local=True)
+    if result:
+        from mediatracker.metro.instrument_phase3 import phase3_schedule
+        from mediatracker.metro.record import safe_instrument
+
+        safe_instrument(phase3_schedule, "BIB4", did_work=True, trigger="schedule")
+    return result
 
 
 def _reconcile_absent_files(
@@ -1704,12 +1710,15 @@ def _gate(
     window_days: int | None = None,
 ) -> tuple[bool, str]:
     from mediatracker.metro.instrument import instrument_library_volume_block
+    from mediatracker.metro.instrument_extensions import instrument_bib3_volume_guard
     from mediatracker.metro.record import safe_instrument
 
     if is_suspended(db):
         safe_instrument(instrument_library_volume_block, blocked=True)
+        safe_instrument(instrument_bib3_volume_guard, blocked=True)
         return False, "library_suspended"
     safe_instrument(instrument_library_volume_block, blocked=False)
+    safe_instrument(instrument_bib3_volume_guard, blocked=False)
     gone = _missing_library_ids(db, settings, items)
     subject = PollSubject(
         followed=media.followed,

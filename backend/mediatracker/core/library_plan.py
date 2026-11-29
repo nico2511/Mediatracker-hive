@@ -14,14 +14,19 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from mediatracker.core.naming import atomic_move, canonical_folder_name, different_tmdb_ids, sanitize
+from mediatracker.core.naming import (
+    atomic_move,
+    canonical_folder_name,
+    different_tmdb_ids,
+    library_destination,
+)
 from mediatracker.core.storage import is_under
 from mediatracker.db.models import LibraryRename
 from mediatracker.integrations.paths import parse_path_map, translate_path
+from mediatracker.library.file_support import companion_files
 from mediatracker.library.parse import VIDEO_EXT, is_video, parse_path, strip_release_junk
 
 _TMDB = re.compile(r"(?i)[\[{(]tmdb(?:id)?-(\d+)[\]})]")
-_SIDE = frozenset({".srt", ".ass", ".ssa", ".sub", ".idx", ".nfo", ".jpg", ".jpeg", ".png", ".webp"})
 _FOLDER_EXTRAS = frozenset({"poster.jpg", "fanart.jpg", "landscape.jpg", "banner.jpg", "tvshow.nfo", "movie.nfo"})
 
 
@@ -218,10 +223,26 @@ def rename_folder(  # noqa: PLR0913
         _rollback_paths(applied)
         raise LibraryPlanError("Déplacement impossible.") from exc
     _prune_empty(folder, root)
-    row = LibraryRename(created_at=moment, moves=applied)
-    db.add(row)
-    db.flush()
-    return row
+    if not applied:
+        return None
+    from mediatracker.library.batch_journal import create_batch
+
+    year_suffix = f" ({year})" if year else ""
+    label = f"{title}{year_suffix}"
+    detail = (
+        f"{len(applied)} fichier déplacé"
+        if len(applied) == 1
+        else f"{len(applied)} fichiers déplacés"
+    )
+    kind = "bind" if tmdb_id is not None else "move"
+    return create_batch(
+        db,
+        applied,
+        kind=kind,
+        title=label,
+        detail=detail,
+        moment=moment,
+    )
 
 
 def undo_rename(db: Session, rename_id: int, *, now: datetime | None = None) -> LibraryRename:
@@ -229,7 +250,12 @@ def undo_rename(db: Session, rename_id: int, *, now: datetime | None = None) -> 
     row = db.get(LibraryRename, rename_id)
     if row is None or row.undone_at is not None:
         raise LibraryPlanError("Ce renommage ne peut pas être annulé.")
-    pairs = [(Path(item["dest"]), Path(item["src"])) for item in reversed(row.moves or []) if isinstance(item, dict)]
+    from mediatracker.library.batch_journal import move_entries
+
+    entries = move_entries(row.moves)
+    if not entries:
+        raise LibraryPlanError("Ce lot ne peut pas être annulé.")
+    pairs = [(Path(item["dest"]), Path(item["src"])) for item in reversed(entries)]
     for src, dest in pairs:
         if dest.exists() and src.resolve() != dest.resolve():
             raise LibraryPlanError(f"Impossible d'annuler : {dest.name} existe déjà.")
@@ -256,7 +282,6 @@ def _plan(
     year: int | None,
     tmdb_id: int | None = None,
 ) -> list[tuple[Path, Path]]:
-    file_stem = sanitize(title)
     folder_name = canonical_folder_name(title, year, tmdb_id)
     dest_root = root / folder_name
     videos = [path for path in folder.rglob("*") if path.is_file() and is_video(path)]
@@ -265,10 +290,33 @@ def _plan(
     for video in videos:
         parsed = parse_path(video, root=root, root_kind=media_type)
         if media_type == "series" and parsed.season is not None and parsed.episode is not None:
-            name = f"{file_stem} S{parsed.season:02d}E{parsed.episode:02d}{video.suffix.lower()}"
-            dest = dest_root / f"Season {parsed.season:02d}" / name
+            dest = library_destination(
+                movies_dir=root,
+                series_dir=root,
+                media_type="series",
+                title=title,
+                year=year,
+                season=parsed.season,
+                episode=parsed.episode,
+                ext=video.suffix,
+                tmdb_id=tmdb_id,
+                library_folder=dest_root,
+            )
+        elif media_type == "film":
+            dest = library_destination(
+                movies_dir=root,
+                series_dir=root,
+                media_type="film",
+                title=title,
+                year=year,
+                season=None,
+                episode=None,
+                ext=video.suffix,
+                tmdb_id=tmdb_id,
+                library_folder=dest_root,
+            )
         else:
-            dest = dest_root / f"{file_stem}{video.suffix.lower()}" if media_type == "film" else dest_root / video.name
+            dest = dest_root / video.name
         planned.append((video, dest))
         used.add(video)
         for extra in _companions(video):
@@ -285,15 +333,7 @@ def _plan(
 
 
 def _companions(video: Path) -> list[Path]:
-    found: list[Path] = []
-    if not video.parent.is_dir():
-        return found
-    for path in video.parent.iterdir():
-        if not path.is_file() or path == video:
-            continue
-        if path.suffix.lower() in _SIDE and (path.stem == video.stem or path.name.startswith(video.stem + ".")):
-            found.append(path)
-    return found
+    return companion_files(video)
 
 
 def _jellyfin_ids(folder: Path, items: list[dict], path_map: str | None) -> list[int]:

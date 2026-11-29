@@ -41,7 +41,7 @@ STATIONS: dict[str, tuple[str, str]] = {
     "SUI5": ("Suivi", "Portail de sondage"),
     "SUI6": ("Suivi", "Proposition remplacement"),
     "SUI7": ("Suivi", "À trier"),
-    "ADB1": ("AllDebrid", "Santé / AUTH_BLOCKED"),
+    "ADB1": ("AllDebrid", "Contrôle compte"),
     "ADB2": ("AllDebrid", "Cache aimants"),
     "ADB3": ("AllDebrid", "Débridage"),
     "ADB4": ("AllDebrid", "Purge du compte"),

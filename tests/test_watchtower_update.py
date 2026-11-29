@@ -53,6 +53,25 @@ def test_watchtower_configured_requires_url_and_token(app, configured_db):
         db.close()
 
 
+def test_request_sends_tagged_hive_image_to_watchtower(app, configured_db, monkeypatch):
+    del configured_db
+    monkeypatch.setenv("MEDIATRACKER_UPDATE_IMAGE", "ghcr.io/nico2511/mediatracker:hive")
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        assert request.url.params.get("image") == "ghcr.io/nico2511/mediatracker:hive"
+        return httpx.Response(200, request=request)
+
+    db = app.state.session_factory()
+    try:
+        result = request_update_now(db, app.state.settings, transport=httpx.MockTransport(handler))
+        assert result.status == 200
+        assert len(calls) == 1
+    finally:
+        db.close()
+
+
 def test_request_sends_bearer_and_image(app, configured_db):
     del configured_db
     calls: list[httpx.Request] = []

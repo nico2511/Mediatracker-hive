@@ -4,13 +4,12 @@ export function edgeCurve(
   from: MetroGraphStation,
   to: MetroGraphStation,
 ): string {
-  const mx = (from.x + to.x) / 2;
-  const my = (from.y + to.y) / 2;
-  const dx = to.x - from.x;
-  const dy = to.y - from.y;
-  const cx = mx - dy * 0.12;
-  const cy = my + dx * 0.12;
-  return `M ${from.x} ${from.y} Q ${cx} ${cy} ${to.x} ${to.y}`;
+  const sameLine = from.line === to.line;
+  if (sameLine && Math.abs(from.y - to.y) < 8) {
+    return `M ${from.x} ${from.y} L ${to.x} ${to.y}`;
+  }
+  const elbowX = (from.x + to.x) / 2;
+  return `M ${from.x} ${from.y} L ${elbowX} ${from.y} L ${elbowX} ${to.y} L ${to.x} ${to.y}`;
 }
 
 export const LINE_BACKBONES: { color: string; points: string; dashed?: boolean }[] = [

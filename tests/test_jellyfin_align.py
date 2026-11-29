@@ -1210,6 +1210,83 @@ def test_detective_attach_does_not_cross_another_tmdb_tag(client, app):
     db.close()
 
 
+def test_multiple_jellyfin_views_one_attach_then_clear(client, app):
+    login(client)
+    media = _series(client, "Exemple Multi", 900203)
+    slot = _episode(client, media["id"], 1, 1)
+    db = _db(app)
+    view_ids = ("jf-view-aaa", "jf-view-bbb", "jf-view-ccc")
+    for sid in view_ids:
+        _cache(
+            db,
+            jellyfin_id=sid,
+            item_type="Series",
+            name="Exemple Multi",
+            year=2024,
+            series_id=sid,
+            tmdb_id=900203,
+        )
+        _cache(
+            db,
+            jellyfin_id=f"ep-{sid}",
+            item_type="Episode",
+            name="Pilot",
+            series_id=sid,
+            season=1,
+            episode=1,
+            played=True,
+            local_path=f"/data/{sid}.mkv",
+        )
+    report = build_report(db, app.state.settings)
+    assert len(report["attaches"]) == 1
+    attach = report["attaches"][0]
+    assert attach["media_id"] == media["id"]
+    assert attach["jellyfin_id"] == "jf-view-aaa"
+    jellyfin = _client(_idle([]))
+    try:
+        apply_alignment(db, app.state.settings, jellyfin, validated=True, now=NOW)
+    finally:
+        jellyfin.close()
+    db.commit()
+    after = build_report(db, app.state.settings)
+    assert after["attaches"] == []
+    row = db.get(Media, media["id"])
+    assert row.jellyfin_series_id == "jf-view-aaa"
+    item = db.get(MediaItem, slot["id"])
+    assert item.jellyfin_item_id == "ep-jf-view-aaa"
+
+
+def test_multiple_jellyfin_views_skip_when_canonical_already_linked(client, app):
+    login(client)
+    media = _series(client, "Exemple Déjà Lié", 900204)
+    db = _db(app)
+    row = db.get(Media, media["id"])
+    row.jellyfin_series_id = "jf-view-bbb"
+    db.commit()
+    for sid in ("jf-view-aaa", "jf-view-bbb", "jf-view-ccc"):
+        _cache(
+            db,
+            jellyfin_id=sid,
+            item_type="Series",
+            name="Exemple Déjà Lié",
+            year=2024,
+            series_id=sid,
+            tmdb_id=900204,
+        )
+    report = build_report(db, app.state.settings)
+    assert report["attaches"] == []
+    assert report["reidentifies"] == []
+    jellyfin = _client(_idle([]))
+    try:
+        apply_alignment(db, app.state.settings, jellyfin, validated=True, now=NOW)
+    finally:
+        jellyfin.close()
+    db.commit()
+    assert db.get(Media, media["id"]).jellyfin_series_id == "jf-view-bbb"
+    after = build_report(db, app.state.settings)
+    assert after["attaches"] == []
+
+
 def test_failed_jellyfin_push_is_visible(client, app):
     login(client)
     media = _series(client, "Lanternes Démo", 900104, year=2026)

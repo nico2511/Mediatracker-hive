@@ -43,4 +43,4 @@ En cas d’erreur 401 : le jeton Watchtower ne correspond pas à celui du conten
 
 ## Image suivie
 
-L’image publique documentée est `ghcr.io/nico2511/mediatracker-hive:latest`, fixée au build via la variable d’environnement `MEDIATRACKER_UPDATE_IMAGE` (défaut dans l’image publique : `ghcr.io/nico2511/mediatracker-hive`). Le bouton **Mettre à jour maintenant** transmet à Watchtower cette image de référence ; la comparaison GHCR peut s’effectuer sans jeton pour une image publique.
+L’image publique documentée est `ghcr.io/nico2511/mediatracker-hive:latest`, fixée au build via la variable d’environnement `MEDIATRACKER_UPDATE_IMAGE` (défaut dans l’image publique : `ghcr.io/nico2511/mediatracker-hive`). Le bouton **Mettre à jour maintenant** transmet à Watchtower cette référence complète (y compris l’étiquette) ; la vérification Santé interroge sur GHCR la même étiquette (sinon `latest`). Un build manuel doit passer les arguments `GIT_SHA`, `BUILD_DATE` et `MEDIATRACKER_UPDATE_IMAGE` avec l’étiquette voulue (par ex. `:latest` sur `main`, `:hive` sur la branche hive). La comparaison GHCR peut s’effectuer sans jeton pour une image publique.

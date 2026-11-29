@@ -53,6 +53,17 @@ const profiles = [
   },
 ];
 
+function installQualiteSectionApiStub() {
+  apiMock.mockImplementation(async (url: string) => {
+    if (url.startsWith("/api/v1/quality-profiles")) {
+      return { profiles };
+    }
+    if (url === "/api/v1/events/notifications") return { events: [] };
+    if (url === "/api/v1/webhooks") return [];
+    return {};
+  });
+}
+
 describe("Profils de repli — réglages", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -68,12 +79,7 @@ describe("Profils de repli — réglages", () => {
         { key: "profile_fallback_order", value: "1,2" },
       ],
     });
-    apiMock.mockImplementation(async (url: string) => {
-      if (url === "/api/v1/quality-profiles") {
-        return { profiles };
-      }
-      return {};
-    });
+    installQualiteSectionApiStub();
     patchSettingsMock.mockResolvedValue(undefined);
     const wrapper = mount(SettingsSectionView, {
       global: {
@@ -98,12 +104,7 @@ describe("Profils de repli — réglages", () => {
         { key: "profile_fallback_order", value: "2" },
       ],
     });
-    apiMock.mockImplementation(async (url: string) => {
-      if (url === "/api/v1/quality-profiles") {
-        return { profiles };
-      }
-      return {};
-    });
+    installQualiteSectionApiStub();
     patchSettingsMock.mockRejectedValue(new Error("refus"));
     const wrapper = mount(SettingsSectionView, {
       global: {
@@ -120,12 +121,7 @@ describe("Profils de repli — réglages", () => {
 
   it("GET settings rejeté : pas de formulaire ni PATCH", async () => {
     fetchSettingsMock.mockRejectedValue(new Error("refus réseau"));
-    apiMock.mockImplementation(async (url: string) => {
-      if (url === "/api/v1/quality-profiles") {
-        return { profiles };
-      }
-      return {};
-    });
+    installQualiteSectionApiStub();
     const wrapper = mount(SettingsSectionView, {
       global: {
         stubs: { DatabaseBackupRestore: true, DiskSpaceCard: true, SourceRank: true, RouterLink: true },
@@ -154,12 +150,7 @@ describe("Profils de repli — réglages", () => {
       }
       return panelSettingsPromise;
     });
-    apiMock.mockImplementation(async (url: string) => {
-      if (url === "/api/v1/quality-profiles") {
-        return { profiles };
-      }
-      return {};
-    });
+    installQualiteSectionApiStub();
     const wrapper = mount(SettingsSectionView, {
       global: {
         stubs: { DatabaseBackupRestore: true, DiskSpaceCard: true, SourceRank: true, RouterLink: true },
@@ -187,12 +178,7 @@ describe("Profils de repli — réglages", () => {
         { key: "profile_fallback_order", value: "" },
       ],
     });
-    apiMock.mockImplementation(async (url: string) => {
-      if (url === "/api/v1/quality-profiles") {
-        return { profiles };
-      }
-      return {};
-    });
+    installQualiteSectionApiStub();
     patchSettingsMock.mockResolvedValue(undefined);
     const wrapper = mount(SettingsSectionView, {
       global: {

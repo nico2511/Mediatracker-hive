@@ -362,13 +362,23 @@ def test_auto_uses_the_button_rules_and_records_the_pass(client, app):
         _put(db, "incomplete_cleanup_enabled", "true")
         db.commit()
 
+        before = client.get("/api/v1/library/incomplete")
+        assert before.status_code == 200, before.text
+        assert present.is_file() and aria.is_file()
+        assert active.is_file() and active_aria.is_file() and recent.is_file()
+        assert before.json()["auto_enabled"] is True
+        db.expire_all()
+        assert db.query(Event).filter(Event.type == "incomplete.cleaned").count() == 0
+
+        assert maybe_clean_incomplete(db, app.state.settings, now=fresh) == 2
+        db.expire_all()
+        assert not present.exists() and not aria.exists()
+        assert active.is_file() and active_aria.is_file() and recent.is_file()
+
         listed = client.get("/api/v1/library/incomplete")
         assert listed.status_code == 200, listed.text
         body = listed.json()
         assert body["files"] == []
-        assert not present.exists() and not aria.exists()
-        assert active.is_file() and active_aria.is_file() and recent.is_file()
-        assert body["auto_enabled"] is True
         assert body["last_run_at"]
         assert "2 déplacé(s)" in body["auto_message"]
         assert "0 échec(s)" in body["auto_message"]
@@ -377,7 +387,6 @@ def test_auto_uses_the_button_rules_and_records_the_pass(client, app):
         assert "téléchargement en cours" in body["auto_message"]
         assert "contrôle aria2" in body["auto_message"]
 
-        db.expire_all()
         events = db.query(Event).filter(Event.type == "incomplete.cleaned").all()
         assert len(events) == 1
         assert events[0].payload["moved"] == 2

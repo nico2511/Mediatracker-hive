@@ -14,7 +14,19 @@ export interface MetroGraphStation {
   label_size?: number;
   label_anchor?: "start" | "middle" | "end";
   label_dx?: number;
+  label_x?: number;
+  label_y?: number;
+  label_tick?: boolean;
+  label_rotate?: number;
+  label_lines?: string[];
   instrumented: boolean;
+  unmeasurable_reason?: string | null;
+}
+
+export interface MetroLineBackbone {
+  color: string;
+  points: string;
+  dashed?: boolean;
 }
 
 export interface MetroGraphEdge {
@@ -35,6 +47,12 @@ export interface MetroGraphLine {
   focus_station_id?: string | null;
 }
 
+export interface StationInterior {
+  mechanisms: MetroMechanism[];
+  exits: MetroExit[];
+  has_interior: boolean;
+}
+
 export interface MetroGraphBody {
   view_box: { width: number; height: number };
   station_count_total: number;
@@ -46,8 +64,12 @@ export interface MetroGraphBody {
   edges: MetroGraphEdge[];
   level1_edges: { from: string; to: string; count_label: string }[];
   diagnostics: MetroDiagnostic[];
-  rng5_mechanisms: MetroMechanism[];
-  rng5_exits: MetroExit[];
+  station_interiors?: Record<string, StationInterior>;
+  level2_station_ids?: string[];
+  edge_station_alias?: Record<string, string>;
+  rng5_mechanisms?: MetroMechanism[];
+  rng5_exits?: MetroExit[];
+  line_backbones?: MetroLineBackbone[];
   peer_off_plan: { x: number; y: number; label: string };
   ruche_ring: { cx: number; cy: number; r: number };
   retention_days: number;
@@ -128,6 +150,14 @@ export interface MetroActivityBody {
   level1_edges: { from: string; to: string; count: number; count_label: string }[];
   edge_details: Record<string, unknown>;
   station_details: Record<string, { outbound: unknown[] }>;
-  rng5_exit_stats: Record<string, { passes_24h: number; median_ms: number | null }>;
+  station_exit_stats?: Record<
+    string,
+    Record<string, { passes_24h: number; median_ms: number | null }>
+  >;
+  exit_stats?: Record<
+    string,
+    Record<string, { passes_24h: number; median_ms: number | null }>
+  >;
+  rng5_exit_stats?: Record<string, { passes_24h: number; median_ms: number | null }>;
   graph: MetroGraphBody;
 }

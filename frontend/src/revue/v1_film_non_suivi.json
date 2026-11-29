@@ -36,7 +36,7 @@
     "next_episode": null,
     "progress": { "watched": 0, "total": 1 },
     "available_not_downloaded": 0,
-    "file_status": "absent",
+    "file_status": "present",
     "on_disk": true,
     "film_not_yet_available": false
   },
@@ -48,8 +48,8 @@
         "air_date": null,
         "episode_count": 1,
         "keep": false,
-        "file_status": "absent",
-        "file_status_counts": { "present": 0, "trash": 0, "absent": 1, "downloading": 0 },
+        "file_status": "present",
+        "file_status_counts": { "present": 1, "trash": 0, "absent": 0, "downloading": 0 },
         "episodes": [
           {
             "id": 1001,
@@ -63,7 +63,7 @@
             "source_available": false,
             "download_active": false,
             "keep": false,
-            "file_status": "absent",
+            "file_status": "present",
             "filename": "Film-exemple (2020).mkv"
           }
         ]

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { humanizeSubjectRef } from "../../metro/displayLabels";
 import type { MetroGraphEdge, MetroGraphStation } from "../../metro/types";
 import MetroFrise from "./MetroFrise.vue";
 
@@ -26,7 +27,10 @@ const props = defineProps<{
 
 <template>
   <aside class="side panel metro-edge-panel" data-testid="metro-edge-panel">
-    <p class="kick">Correspondance {{ edge.id }} · {{ edge.kind }} · niveau 2</p>
+    <p class="kick">
+      Correspondance · {{ edge.kind }} · niveau 2
+      <span class="code">{{ edge.id }}</span>
+    </p>
     <h2>{{ origin?.label }} → {{ dest?.label }}</h2>
     <div v-if="detail?.block_minutes" class="chips">
       <span class="chip danger">Blocage en cours depuis {{ detail.block_minutes }} min</span>
@@ -50,7 +54,8 @@ const props = defineProps<{
         <tr v-for="(row, index) in detail?.passages_recent ?? []" :key="index">
           <td>{{ row.time }}</td>
           <td>
-            {{ row.subject_ref }}
+            {{ humanizeSubjectRef(row.subject_ref) }}
+            <span class="code">{{ row.subject_ref }}</span>
             <span class="hint">{{ row.effect }}</span>
           </td>
           <td class="r">{{ row.duration_min != null ? `${row.duration_min} min` : "—" }}</td>

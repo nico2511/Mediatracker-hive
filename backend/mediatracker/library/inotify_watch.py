@@ -110,6 +110,10 @@ class LibraryInotifyWatcher:
         db = self._factory()
         try:
             wake_worker(db, self._settings, REASON_LIBRARY_INOTIFY, commit=True)
+            from mediatracker.metro.instrument_phase3 import phase3_schedule
+            from mediatracker.metro.record import safe_instrument
+
+            safe_instrument(phase3_schedule, "BIB1", did_work=True, trigger="event")
         except Exception:
             logger.exception("Réveil worker inotify bibliothèque échoué.")
         finally:

@@ -28,6 +28,7 @@ Ce fichier est généré automatiquement à partir de `docs/` (hors interne, arc
 - [Profils de qualité](#docs-reglages-qualite) — `docs/reglages/qualite.md`
 - [Sources](#docs-reglages-sources) — `docs/reglages/sources.md`
 - [Réglages de scan](#docs-reglages-scan) — `docs/reglages/scan.md`
+- [Réglages Bibliothèque](#docs-reglages-bibliotheque) — `docs/reglages/bibliotheque.md`
 - [Jellyfin](#docs-reglages-jellyfin) — `docs/reglages/jellyfin.md`
 - [Catalogue TMDB](#docs-reglages-tmdb-catalog) — `docs/reglages/tmdb-catalog.md`
 - [Notifications](#docs-reglages-notifications) — `docs/reglages/notifications.md`
@@ -39,6 +40,7 @@ Ce fichier est généré automatiquement à partir de `docs/` (hors interne, arc
 - [Mise à jour et redémarrage](#docs-reglages-maj) — `docs/reglages/maj.md`
 - [API et jetons](#docs-reglages-jetons) — `docs/reglages/jetons.md`
 - [Réinitialiser la base](#docs-reglages-reset) — `docs/reglages/reset.md`
+- [Bibliothèque (disque local)](#docs-bibliotheque) — `docs/bibliotheque.md`
 - [Médias](#docs-medias) — `docs/medias.md`
 - [TMDB](#docs-tmdb) — `docs/tmdb.md`
 - [Jellyfin](#docs-jellyfin) — `docs/jellyfin.md`
@@ -144,13 +146,13 @@ Document de repérage rapide pour le dépôt (instance d'exemple : `https://medi
 | **Jellyfin** | `backend/mediatracker/integrations/jellyfin_sync.py`, `backend/mediatracker/integrations/jellyfin.py`, `backend/mediatracker/library/jellyfin_align.py`, `backend/mediatracker/library/jellyfin_push.py` | Refresh bibliothèque différé (60 s) après dépôt ; synchro « vu » par webhook ou polling (`maybe_sync_jellyfin`). |
 | **AllDebrid / aria2** | `backend/mediatracker/providers/debrid/alldebrid.py`, `backend/mediatracker/providers/downloaders/aria2.py`, `backend/mediatracker/core/pipeline/`, `backend/mediatracker/core/aria2_events.py` | `tick()` démarre les jobs ; déblocage réseau hors SAVEPOINT ; suivi aria2 2–10 s si téléchargements actifs. |
 | **Sources de téléchargement** | `backend/mediatracker/providers/sources/`, `backend/mediatracker/core/source_poll.py`, `backend/mediatracker/core/source_poll_tick.py` | Un média suivi dû par passe worker ; registre plugins dans `backend/mediatracker/providers/sources/__init__.py`. |
-| **Bibliothèque / rangement / parse** | `backend/mediatracker/library/scanner.py`, `backend/mediatracker/library/parse.py`, `backend/mediatracker/library/regroup.py`, `backend/mediatracker/core/naming.py` | Scan disque périodique ou forcé ; parse des noms de release ; déplacement atomique vers `Films` / `Series` après job. |
+| **Bibliothèque / rangement / parse** | `backend/mediatracker/library/scanner.py`, `backend/mediatracker/library/parse.py`, `backend/mediatracker/library/regroup.py`, `backend/mediatracker/library/file_support.py`, `backend/mediatracker/core/naming.py` | Scan disque périodique ou forcé ; parse des noms de release ; déplacement atomique vers `Films` / `Series` après job ; sidecars et noms canoniques (point d’entrée en cours de consolidation). |
 | **TMDB** | `backend/mediatracker/integrations/tmdb.py`, `backend/mediatracker/integrations/tmdb_enrichment.py`, `backend/mediatracker/integrations/tmdb_images.py` | Client lecture API ; enrichissement fiches worker ; cache affiches locale (`/config/cache/images`). |
 | **Home Assistant** | `backend/mediatracker/api/v1/ha.py`, `docs/home-assistant.md` | `GET /api/v1/ha/summary` (lecture seule) ; boutons réutilisent scan, catalogue et file de téléchargement. |
 | **Réglages** | `backend/mediatracker/settings_store.py`, `backend/mediatracker/api/v1/settings.py`, `frontend/src/views/settings/` | Clés validées en PATCH `/api/v1/settings` ; écrans `/reglages/<section>` (`frontend/src/router.ts`). |
 | **API v1 / processus HTTP** | `backend/mediatracker/api/app.py`, `backend/mediatracker/api/serve.py`, `backend/mediatracker/api/v1/router.py` | Uvicorn sur `mediatracker.api.app:app` ; routes REST sous `/api/v1`. |
 | **Sécurité** | `backend/mediatracker/security/`, CSRF et sessions dans `backend/mediatracker/api/app.py` | Jetons session, CSRF, rate-limit login, en-têtes, chiffrement secrets, garde SSRF sortant. |
-| **Métro / collecte de passages** | `backend/mediatracker/metro/record.py`, `backend/mediatracker/metro/instrument.py`, `backend/mediatracker/api/v1/task_runs.py` | Chaque étape worker instrumentée en « stations » ; consultation UI Santé et API `task_runs`. |
+| **Métro / collecte de passages** | `backend/mediatracker/metro/record.py`, `backend/mediatracker/metro/ui_graph.py`, `backend/mediatracker/metro/summary.py`, `backend/mediatracker/api/v1/task_runs.py`, `backend/mediatracker/api/v1/metro.py`, `frontend/src/views/HealthActivityView.vue` | Instrumentation worker → table `task_run` ; graphe statique et agrégats 24 h via `GET /api/v1/metro/*` ; carte lecture seule onglet Santé › Activité. |
 | **Frontend Vue** | `frontend/src/main.ts`, `frontend/src/router.ts`, `frontend/src/views/`, `frontend/src/composables/` | SPA Vue 3 + Vite ; routes enfants sous `AppLayout` ; SSE progrès via `useProgressStream`. |
 
 ### Tâches périodiques (worker) et appels externes
@@ -306,6 +308,14 @@ flowchart LR
 
 Page **Téléchargements** : file des jobs, progression aria2, actions d’annulation / relance selon l’état.
 
+#### Tours de sources sans résultat
+
+Quand un passage sur toutes les sources activées ne produit aucun lien utilisable (profil, liens morts, sources vides), le job reste visible en **En attente** avec le code `REDISCOVER` et le libellé « Nouvelle recherche planifiée. ». Les délais entre deux tours complets sont **5 min**, **30 min**, **2 h**, **12 h**, puis **24 h** indéfiniment.
+
+À la **mise à jour**, les téléchargements déjà en recherche planifiée n’ont pas d’horodatage de départ : le premier tour vide **après** la mise à jour enregistre la date de début (champ interne `finished_at` tant que le job reste en attente). Le délai de **7 jours** ne commence qu’à partir de cette date — pas depuis la création du job.
+
+Si **aucun lien** n’a été obtenu **7 jours** après ce premier tour vide, le job passe en **En erreur** (`SOURCE_SEARCH_EXHAUSTED`), avec notification comme pour tout échec définitif. Une fois en erreur, l’interface propose **Réessayer ce lot** pour repartir sur les sources configurées. Tant que le job est encore en attente avec une recherche planifiée, **Forcer la recherche** relance tout de suite et remet le compteur de tours à zéro.
+
 ### Proposition de version principale
 
 Si un fichier local vient d’un **profil de repli**, un contrôle source ordinaire peut constater qu’une version du **profil principal** est déjà référencée (cache de liens ou catalogue Hive), sans recherche réseau dédiée. La fiche média affiche un bandeau **Remplacer** / **Ignorer**. Le remplacement réutilise la file téléchargement (`forced`) ; l’ancien fichier n’est envoyé à la corbeille qu’après rangement réussi du nouveau. Voir [Profils de qualité — Remplacement proposé](#docs-reglages-qualite-remplacement-propose-repli--principal).
@@ -421,6 +431,7 @@ Guide Hive (usage des ruches) : [../hive.md](#docs-hive).
 
 | Slug | Titre dans l’UI | Documentation |
 | --- | --- | --- |
+| `bibliotheque` | Bibliothèque | [bibliotheque.md](#docs-reglages-bibliotheque) |
 | `jellyfin` | Jellyfin | [jellyfin.md](#docs-reglages-jellyfin) |
 | `tmdb-catalog` | Catalogue TMDB | [tmdb-catalog.md](#docs-reglages-tmdb-catalog) |
 | `notifications` | Notifications | [notifications.md](#docs-reglages-notifications) |
@@ -437,7 +448,7 @@ Guide Jellyfin (webhook, import d’historique détaillé) : [../jellyfin.md](#d
 
 ### Hors menu Réglages (liés aux réglages)
 
-- **Bibliothèque** (`/bibliotheque`) : trois onglets *À traiter*, *Nettoyage*, *Contenu* — voir [scan.md](#docs-reglages-scan).
+- **Bibliothèque** (`/bibliotheque`) : trois onglets *À traiter*, *Nettoyage*, *État* — voir [../bibliotheque.md](#docs-bibliotheque). Réglages disque associés : [bibliotheque.md](#docs-reglages-bibliotheque).
 - **Médias** (`/medias`) : liste des fiches, filtres et suppression en masse — voir [medias.md](#docs-medias).
 
 L’URL `/reglages/nettoyage` redirige vers `/reglages/corbeille`.
@@ -608,6 +619,32 @@ L’ordre des sources se règle dans [Sources](#docs-reglages-sources).
 
 Sans téléchargement disponible (AllDebrid absent et Hive inutilisable), l’option **Séries en cours seulement** et le bloc **Téléchargement automatique pour les nouveaux suivis** sont masqués avec un renvoi vers [API et jetons](#docs-reglages-jetons).
 
+| Clé | Défaut | Rôle |
+| --- | --- | --- |
+| `auto_download_default` | true | Téléchargement auto pour les nouveaux suivis (masqué sans source de téléchargement) |
+
+Chemins disque, scan de la bibliothèque locale, auto-suivi, renommage Jellyfin et incomplets : [Réglages Bibliothèque](#docs-reglages-bibliotheque).
+
+### Bibliothèque (écran disque)
+
+Voir [Bibliothèque (disque local)](#docs-bibliotheque) pour le détail des onglets, l’actualisation et les routes API.
+
+## Réglages Bibliothèque
+
+Chemin source : `docs/reglages/bibliotheque.md`
+
+<a id="docs-reglages-bibliotheque"></a>
+
+URL : `/reglages/bibliotheque`
+
+Regroupe les chemins disque, le scan de la bibliothèque locale, l’auto-suivi après identification, le renommage automatique Jellyfin et le nettoyage automatique des téléchargements incomplets.
+
+Le sondage des **sources** (intervalle, fenêtre de diffusion, etc.) reste dans [Réglages de scan](#docs-reglages-scan).
+
+### Format de nom (lecture seule)
+
+L’interface affiche un exemple de dossiers et de fichiers **identique** au moteur `library_destination` / `filing_folder`. Aucune surcharge utilisateur : pas de clé de réglage dédiée.
+
 ### Chemins (absolus dans le conteneur)
 
 | Clé | Défaut si vide (`DATA_DIR=/data`) |
@@ -617,32 +654,42 @@ Sans téléchargement disponible (AllDebrid absent et Hive inutilisable), l’op
 | `library_series_path` | `/data/media/Series` (surcharge env `SERIES_DIR`) |
 | `downloads_dir` | `/data/downloads` |
 
-Le dossier corbeille (`trash_dir`) se règle dans [Corbeille](#docs-reglages-corbeille).
+Le dossier corbeille (`trash_dir`) et l’action après téléchargement terminé se règlent dans [Corbeille](#docs-reglages-corbeille).
 
 L’UI affiche les chemins **en vigueur** et un **warning** si les volumes ne permettent pas les renommages atomiques.
 
-### Bibliothèque disque
+### Scan du disque
+
+| Clé | Défaut | Plage | Rôle |
+| --- | --- | --- | --- |
+| `library_scan_enabled` | true | bool | Repasse automatique planifiée |
+| `library_scan_interval_hours` | 24 | 1–168 | Intervalle entre repasses (heures) |
+
+Une repasse a aussi lieu après chaque fichier déposé.
+
+### Auto-suivi
 
 | Clé | Défaut | Rôle |
 | --- | --- | --- |
-| `library_scan_interval_hours` | 24 | Repasse planifiée (1–168 h) |
-| `library_scan_enabled` | true | Active la repasse automatique |
-| `library_auto_follow` | false | Suivre automatiquement après identification TMDB |
-| `auto_download_default` | true | Téléchargement auto pour les nouveaux suivis (masqué sans source de téléchargement) |
+| `library_auto_follow` | false | Suivre automatiquement une fiche après identification TMDB sur disque |
 
-Une repasse a aussi lieu après chaque fichier déposé. L’action après téléchargement terminé (`downloads_completed_action`) se règle dans [Corbeille](#docs-reglages-corbeille).
+### Renommage Jellyfin
 
-### Bibliothèque (onglets)
+| Clé | Défaut | Rôle |
+| --- | --- | --- |
+| `jellyfin_auto_rename` | false | Renomme les dossiers déjà identifiés par Jellyfin sans validation dans Bibliothèque |
 
-Écran **Bibliothèque** (`/bibliotheque`) : trois onglets (compteurs dans l’interface).
+Connexion Jellyfin, correspondance des chemins et synchro « vu » : [Jellyfin](#docs-reglages-jellyfin).
 
-| Onglet | Rôle |
-| --- | --- |
-| **À traiter** | Dossiers à ranger (films / séries), fichiers suspects, regroupements, alignement Jellyfin si connecté, renommages en attente |
-| **Nettoyage** | Dossiers vides, téléchargements incomplets (aperçu avant envoi à la corbeille si l’option est activée dans [Corbeille](#docs-reglages-corbeille)) |
-| **Contenu** | Films et séries déjà conformes, avec filtres et tri |
+### Téléchargements incomplets
 
-L’URL peut mémoriser l’onglet (`?onglet=nettoyage`, etc.). Le paramètre `incomplets=corbeille` ouvre directement *Nettoyage*.
+| Clé | Défaut | Rôle |
+| --- | --- | --- |
+| `incomplete_cleanup_enabled` | false | Après aperçu dans Bibliothèque (onglet Nettoyage), passe horaire vers la corbeille selon les règles décrites dans [Corbeille](#docs-reglages-corbeille) |
+
+### Liens depuis Bibliothèque › État
+
+Les cartes d’automatismes (scan disque, dépôts, Jellyfin auto, incomplets) pointent vers cette page. La suppression automatique du « vu » et la corbeille pointent vers [Corbeille](#docs-reglages-corbeille).
 
 ## Jellyfin
 
@@ -661,7 +708,7 @@ Guide détaillé (webhook, chemins Docker, dépannage) : [../jellyfin.md](#docs-
 - **Utilisateur Jellyfin** : compte dont l’état « vu » est synchronisé avec MediaTracker (liste chargée depuis le serveur).
 - **Correspondance des chemins** (`jellyfin_path_map`) : paires `préfixe_côté_Jellyfin=chemin_MediaTracker`, séparées par `;`.
 - **Ancien préfixe** (`jellyfin_path_prefix`) : repli si la correspondance ne couvre pas un chemin.
-- **Renommage automatique** (`jellyfin_auto_rename`) : désactivé par défaut.
+- **Renommage automatique** (`jellyfin_auto_rename`) : réglé dans [Réglages Bibliothèque](#docs-reglages-bibliotheque), désactivé par défaut.
 - **Pousser un vu manuel** (`jellyfin_push_watched`) : désactivé par défaut ; un vu posé à la main n’est pas effacé par la synchro entrante.
 - **Synchro « vu » (minutes)** (`jellyfin_poll_interval_min`) : passage périodique ; le **webhook** met à jour plus vite s’il est configuré.
 - **Webhook** : URL et jeton affichés pour le plugin Jellyfin (en-tête `X-MediaTracker-Token` prioritaire sur `?token=`).
@@ -765,9 +812,7 @@ Bouton **Aperçu du prochain passage** : listes *Sera supprimé* et *Annoncé, p
 
 ### Téléchargements incomplets
 
-| Clé | Défaut | Rôle |
-| --- | --- | --- |
-| `incomplete_cleanup_enabled` | false | Après aperçu dans **Bibliothèque** (onglet *Nettoyage*) |
+Interrupteur : [Réglages Bibliothèque](#docs-reglages-bibliotheque) (`incomplete_cleanup_enabled`, défaut `false`, après aperçu dans **Bibliothèque**, onglet *Nettoyage*).
 
 Quand c’est activé : orphelins déjà en bibliothèque, fichiers minuscules et contrôles aria2 peuvent partir à la corbeille ; les autres incomplets restent le nombre de jours indiqué dans **Durées fixes** ci-dessous.
 
@@ -976,6 +1021,75 @@ URL : `/reglages/reset`
 Efface fiches, téléchargements et index bibliothèque. Une copie SQLite est écrite dans `/config/backups` avant suppression. Les fichiers sur `/data` **ne sont pas** supprimés.
 
 Confirmation textuelle : saisir `RESET`.
+
+## Bibliothèque (disque local)
+
+Chemin source : `docs/bibliotheque.md`
+
+<a id="docs-bibliotheque"></a>
+
+L’écran **Bibliothèque** (`/bibliotheque`) décrit l’état des fichiers sur le disque (films et séries). Aucun déplacement n’est effectué sans action explicite : confirmation dans l’interface, puis appel API d’écriture.
+
+### Onglets
+
+| Onglet | Contenu |
+| --- | --- |
+| **À traiter** | Séries et films à ranger, dossiers hors norme, alignement Jellyfin (si le serveur est configuré), fichiers suspects |
+| **Nettoyage** | Dossiers vides, téléchargements incomplets (aperçu avant envoi à la corbeille si l’option est activée dans [Corbeille](#docs-reglages-corbeille)) |
+| **État** | Fiches déjà conformes sur le disque, filtres et tri ; les états de suivi détaillés restent sur la page [Médias](/medias) |
+
+L’URL peut mémoriser l’onglet (`?onglet=nettoyage`, etc.). Le paramètre `incomplets=corbeille` ouvre directement l’onglet *Nettoyage*.
+
+### Reprise de l’état (Actualiser)
+
+Le bouton **Actualiser** relit l’état via l’API (revue, regroupement, Jellyfin, incomplets). Ce n’est pas un parcours disque complet : le scan planifié ou manuel reste distinct (`POST /library/scan`, worker, ou Home Assistant).
+
+L’onglet **État** charge les métadonnées des fiches affichées via `GET /media` uniquement lorsqu’il est ouvert, pour éviter de relire toute la liste à chaque actualisation.
+
+### Format de noms (Jellyfin)
+
+| Élément | Règle |
+| --- | --- |
+| Dossier série ou film | `Titre (Année) [tmdbid-N]` |
+| Fichier épisode | `Titre (Année) - SxxExx.ext` dans `Season NN` |
+| Fichier film | `Titre (Année).ext` dans le dossier de la fiche |
+
+Les moteurs de rangement (`regroup`, revue fichiers, alignement Jellyfin, rattachement de dossier) visent ce format. Les sous-titres, images et fichiers `.nfo` à côté d’une vidéo suivent le même déplacement lorsqu’ils sont reconnus comme fichiers compagnons.
+
+L’**alignement Jellyfin** ne planifie qu’un rattachement par fiche MediaTracker : si Jellyfin expose plusieurs vues (Series ou Movie) pour le même TMDB, seule la vue déjà liée sur la fiche est conservée, sinon la vue au `jellyfin_id` le plus petit (ordre alphabétique) ; les vues sœurs sont ignorées, épisodes compris.
+
+### Corbeille
+
+Les envois à la corbeille depuis la Bibliothèque créent une entrée restaurable (durée selon [Corbeille](#docs-reglages-corbeille)). Rien n’est effacé définitivement à ce stade.
+
+### Scan disque
+
+| Déclencheur | Effet |
+| --- | --- |
+| Worker (`library_scan_enabled`, intervalle en heures) | Parcourt les chemins films/séries, met à jour les fiches et les fichiers suivis |
+| `POST /api/v1/library/scan` | Même moteur, à la demande (jeton API, tests, intégrations) |
+| Home Assistant `scan-library` | Scan complet via l’action dédiée (pas la route HTTP scan ci-dessus en direct) |
+| Dépôt d’un fichier terminé | Repasse ciblée après rangement dans la bibliothèque |
+
+Réglages des chemins et du scan : [Réglages Bibliothèque](#docs-reglages-bibliotheque).
+
+### Endpoints API utiles (v1)
+
+| Route | Rôle |
+| --- | --- |
+| `GET /library/review` | Synthèse À traiter (séries, fichiers, dossiers vides) |
+| `GET /library/regroup` | Aperçu des regroupements |
+| `GET` / `POST` Jellyfin, incomplets, regroupement, revue | Actions correspondant aux blocs de l’interface |
+| `GET /library/poster` | Affiche locale d’un dossier (utilisée par la revue) |
+| `POST /library/scan` | Scan disque à la demande |
+| `GET /library/batches` | Lots récents (déplacements journalisés, métadonnées + annulation si déplacements disque) |
+| `GET /library/automations` | Synthèse des automatismes pour l’onglet État (scan, corbeille, vu, etc.) |
+
+Routes conservées mais **dépréciées** (pas d’appel interface, compatibilité jeton / outils) : `GET /library/files`, `POST /library/files/{id}/match`, `GET /library/folders`, `GET /library/empty-folders`. Préférer `GET /library/review`, `POST /library/folders/bind` et les actions de regroupement.
+
+### Import d’historique Jellyfin
+
+Page séparée : **Bibliothèque → Importer l’historique** (`/bibliotheque/importer-historique`), aussi accessible depuis les réglages Jellyfin. Sert à importer visionnages depuis Jellyfin ou un fichier CSV ; hors du flux « ranger sur disque ».
 
 ## Médias
 
@@ -1579,7 +1693,7 @@ En cas d’erreur 401 : le jeton Watchtower ne correspond pas à celui du conten
 
 ### Image suivie
 
-L’image publique documentée est `ghcr.io/nico2511/mediatracker-hive:latest`, fixée au build via la variable d’environnement `MEDIATRACKER_UPDATE_IMAGE` (défaut dans l’image publique : `ghcr.io/nico2511/mediatracker-hive`). Le bouton **Mettre à jour maintenant** transmet à Watchtower cette image de référence ; la comparaison GHCR peut s’effectuer sans jeton pour une image publique.
+L’image publique documentée est `ghcr.io/nico2511/mediatracker-hive:latest`, fixée au build via la variable d’environnement `MEDIATRACKER_UPDATE_IMAGE` (défaut dans l’image publique : `ghcr.io/nico2511/mediatracker-hive`). Le bouton **Mettre à jour maintenant** transmet à Watchtower cette référence complète (y compris l’étiquette) ; la vérification Santé interroge sur GHCR la même étiquette (sinon `latest`). Un build manuel doit passer les arguments `GIT_SHA`, `BUILD_DATE` et `MEDIATRACKER_UPDATE_IMAGE` avec l’étiquette voulue (par ex. `:latest` sur `main`, `:hive` sur la branche hive). La comparaison GHCR peut s’effectuer sans jeton pour une image publique.
 
 ## Sauvegarde et restauration
 

@@ -215,6 +215,47 @@ def test_uptobox_manual_link_stays_blocked(client, app):
         db.close()
 
 
+def test_uptobox_remnant_skipped_while_other_download_proceeds(client, app):
+    login(client)
+    _enable_debrid(app)
+    media = _series(client)
+    uptobox = client.post(
+        "/api/v1/links",
+        json={
+            "media_id": media["id"],
+            "url": "https://uptobox.com/file/old",
+            "season": 1,
+            "episode": 4,
+            "start": False,
+        },
+        headers=csrf(client),
+    )
+    assert uptobox.status_code == 201, uptobox.text
+    started = client.post(
+        "/api/v1/links",
+        json={
+            "media_id": media["id"],
+            "url": "https://rapidgator.net/file/live",
+            "season": 1,
+            "episode": 4,
+            "start": True,
+        },
+        headers=csrf(client),
+    )
+    assert started.status_code == 201, started.text
+    debrid = FakeDebrid()
+    db = app.state.session_factory()
+    try:
+        tick(db, app.state.settings, now=NOW, debrid=debrid, downloader=FakeDownloader())
+        from mediatracker.db.models import Download
+
+        row = db.get(Download, started.json()["download_id"])
+        assert row.state == "queued"
+        assert debrid.seen == ["https://rapidgator.net/file/live"]
+    finally:
+        db.close()
+
+
 def test_wawacity_probe_includes_1fichier_and_omits_uptobox(client, app):
     from pathlib import Path
 

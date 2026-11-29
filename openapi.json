@@ -503,6 +503,17 @@
             "title": "Path",
             "type": "string"
           },
+          "rename_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rename Id"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -6418,6 +6429,17 @@
             "title": "Reidentifies",
             "type": "array"
           },
+          "rename_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rename Id"
+          },
           "renames": {
             "items": {
               "$ref": "#/components/schemas/JellyfinRename"
@@ -7632,6 +7654,220 @@
           "media_type"
         ],
         "title": "LatestCard",
+        "type": "object"
+      },
+      "LibraryAutomationOut": {
+        "properties": {
+          "active": {
+            "default": false,
+            "title": "Active",
+            "type": "boolean"
+          },
+          "badge": {
+            "title": "Badge",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "info_line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Info Line"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last At"
+          },
+          "last_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Label"
+          },
+          "next_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next At"
+          },
+          "next_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Label"
+          },
+          "settings_href": {
+            "title": "Settings Href",
+            "type": "string"
+          },
+          "settings_label": {
+            "title": "Settings Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "description",
+          "badge",
+          "settings_href",
+          "settings_label"
+        ],
+        "title": "LibraryAutomationOut",
+        "type": "object"
+      },
+      "LibraryAutomationsOut": {
+        "properties": {
+          "active_count": {
+            "default": 0,
+            "title": "Active Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryAutomationOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "last_scan_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Scan At"
+          },
+          "total_count": {
+            "default": 0,
+            "title": "Total Count",
+            "type": "integer"
+          }
+        },
+        "title": "LibraryAutomationsOut",
+        "type": "object"
+      },
+      "LibraryBatchOut": {
+        "properties": {
+          "can_undo": {
+            "default": false,
+            "title": "Can Undo",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "kind_label": {
+            "title": "Kind Label",
+            "type": "string"
+          },
+          "move_count": {
+            "default": 0,
+            "title": "Move Count",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "trash_count": {
+            "default": 0,
+            "title": "Trash Count",
+            "type": "integer"
+          },
+          "undone_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undone At"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "kind_label",
+          "title",
+          "detail",
+          "created_at"
+        ],
+        "title": "LibraryBatchOut",
+        "type": "object"
+      },
+      "LibraryBatchesOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryBatchOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "title": "LibraryBatchesOut",
         "type": "object"
       },
       "LibraryFileOut": {
@@ -20885,8 +21121,76 @@
         ]
       }
     },
+    "/api/v1/library/automations": {
+      "get": {
+        "operationId": "library_automations_route_api_v1_library_automations_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryAutomationsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Library Automations Route",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/v1/library/batches": {
+      "get": {
+        "operationId": "library_batches_api_v1_library_batches_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryBatchesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Library Batches",
+        "tags": [
+          "library"
+        ]
+      }
+    },
     "/api/v1/library/empty-folders": {
       "get": {
+        "deprecated": true,
+        "description": "Deprecated: empty folders are included in ``GET /library/review``.",
         "operationId": "list_empty_folders_api_v1_library_empty_folders_get",
         "responses": {
           "200": {
@@ -20947,6 +21251,8 @@
     },
     "/api/v1/library/files": {
       "get": {
+        "deprecated": true,
+        "description": "Deprecated: use ``GET /library/review``. Kept for API tokens and tools.",
         "operationId": "list_files_api_v1_library_files_get",
         "parameters": [
           {
@@ -20997,6 +21303,8 @@
     },
     "/api/v1/library/files/{file_id}/match": {
       "post": {
+        "deprecated": true,
+        "description": "Deprecated: prefer ``POST /library/folders/bind`` or ``scanner.match_file`` in-process.",
         "operationId": "match_library_file_api_v1_library_files__file_id__match_post",
         "parameters": [
           {
@@ -21049,6 +21357,8 @@
     },
     "/api/v1/library/folders": {
       "get": {
+        "deprecated": true,
+        "description": "Deprecated: folders are listed in ``GET /library/review`` and ``library.list_folders``.",
         "operationId": "library_folders_api_v1_library_folders_get",
         "responses": {
           "200": {
@@ -21277,7 +21587,7 @@
     },
     "/api/v1/library/incomplete": {
       "get": {
-        "description": "Recompute the incomplete folder. A due automatic pass runs first, at most once an hour.",
+        "description": "Snapshot of the incomplete folder. Automatic cleanup stays on the worker.",
         "operationId": "library_incomplete_api_v1_library_incomplete_get",
         "responses": {
           "200": {

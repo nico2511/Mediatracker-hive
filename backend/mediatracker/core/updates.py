@@ -75,6 +75,17 @@ def _parse_image_ref() -> tuple[str, str]:
     return parts[0], parts[1]
 
 
+def _image_tag() -> str:
+    ref = update_image()
+    if "@" in ref:
+        ref = ref.split("@", 1)[0]
+    slash = ref.rfind("/")
+    tail = ref[slash:] if slash != -1 else ref
+    if ":" in tail:
+        return ref.rsplit(":", 1)[-1]
+    return "latest"
+
+
 def _github_repo_for_image() -> str:
     owner, repo = _parse_image_ref()
     if repo.lower() == "mediatracker":
@@ -176,7 +187,8 @@ def _ghcr_revision(token: str | None, transport: httpx.BaseTransport | None) -> 
         basic = b64encode(f"{owner}:{token}".encode()).decode("ascii")
     with httpx.Client(transport=transport, timeout=20.0, follow_redirects=True) as client:
         registry = _registry_token(client, owner, repo, basic)
-        manifest, digest = _manifest(client, registry, owner, repo, "latest")
+        tag = _image_tag()
+        manifest, digest = _manifest(client, registry, owner, repo, tag)
         revision = _revision_of(manifest)
         if revision:
             return revision, digest
@@ -237,7 +249,7 @@ def _manifest(
     if response.status_code in {401, 403}:
         raise UpdateError("Le jeton GHCR a été refusé.")
     if response.status_code == 404:
-        raise UpdateError("L'étiquette latest est introuvable.")
+        raise UpdateError(f"L'étiquette {reference} est introuvable.")
     if response.status_code >= 400:
         raise UpdateError("Le registre d'images a répondu une erreur.")
     payload = _read_json(response, "La réponse du registre n'est pas un JSON lisible.")
@@ -379,6 +391,13 @@ def _detail(available: bool, local: str, remote: str, digest: str | None, source
         extra = f" ({digest})" if digest else ""
         return f"Mise à jour disponible : {source} est {remote[:12]}{extra}, cette image est {local[:12]}."
     return f"Cette image est à jour ({local[:12]})."
+
+
+def clear_stored_update(db: Session) -> None:
+    """Drop a pre-pull update check after the running image has changed."""
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    _put(db, _KEY_AVAILABLE, "false", now)
+    _put(db, _KEY_DETAIL, "", now)
 
 
 def _save(db: Session, available: bool, remote: str, detail: str, now: datetime) -> None:

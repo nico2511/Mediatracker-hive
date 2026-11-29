@@ -28,6 +28,7 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
   { slug: "scan", title: "Réglages de scan", group: "telechargement" },
   { slug: "alldebrid", title: "AllDebrid", group: "telechargement" },
   { slug: "hive", title: "Hive", group: "telechargement" },
+  { slug: "bibliotheque", title: "Bibliothèque", group: "mediatheque" },
   { slug: "jellyfin", title: "Jellyfin", group: "mediatheque" },
   { slug: "tmdb-catalog", title: "Catalogue TMDB", group: "mediatheque" },
   { slug: "notifications", title: "Notifications", group: "mediatheque" },

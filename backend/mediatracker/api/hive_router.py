@@ -726,6 +726,10 @@ def mount_hive_router(app) -> None:
             if plan is None:
                 session.rollback()
                 return PlainTextResponse("Requested Range Not Satisfiable", status_code=416)
+            from mediatracker.metro.instrument_phase3 import instrument_hive_station
+            from mediatracker.metro.record import safe_instrument
+
+            safe_instrument(instrument_hive_station, "RUC11", did_work=True, trigger="event")
             gate = getattr(request.app.state, "hive_transfer_parallel", None)
             if grant_id is not None and not is_head and isinstance(gate, TransferParallelGate):
                 parallel_gate = gate

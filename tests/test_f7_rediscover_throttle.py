@@ -10,7 +10,7 @@ from mediatracker.core.forget import TRACE_FILE_ABSENT, forget_local_file
 from mediatracker.core.pipeline import tick
 from mediatracker.core.pipeline.constants import REDISCOVER, REDISCOVER_MESSAGE, REDISCOVER_RESERVED
 from mediatracker.core.pipeline.jobs import _ingest_other_versions
-from mediatracker.core.precheck import NO_LINK_RETRY_LATER, REDOWNLOAD_STARTED
+from mediatracker.core.precheck import REDOWNLOAD_STARTED
 from mediatracker.core.remote_search_limit import REMOTE_SEARCH_COOLDOWN
 from mediatracker.db.models import Download, Link, Media, MediaItem, Provider, Setting
 from mediatracker.providers.sources.wawacity import SourcePacer
@@ -127,7 +127,9 @@ def test_rediscover_throttle_counts_gets(client, app, monkeypatch):
     try:
         tick(db, app.state.settings, now=NOW)
         row = db.get(Download, download_id)
-        assert row.error_code != REDISCOVER
+        assert row.error_code == REDISCOVER
+        assert row.error == REDISCOVER_MESSAGE
+        assert row.next_retry_at is not None
         dead = db.get(Link, link_id)
         assert dead.dead is True
         assert gets, "une recherche attendue au premier passage"
@@ -137,9 +139,7 @@ def test_rediscover_throttle_counts_gets(client, app, monkeypatch):
     assert len(gets) == 1
 
     second = client.post(f"/api/v1/items/{item_id}/redownload", headers=csrf(client))
-    assert second.status_code == 200, second.text
-    assert second.json()["message"] == NO_LINK_RETRY_LATER
-    assert second.json()["status"] == "no_link"
+    assert second.status_code == 409, second.text
     assert len(gets) == 1
 
     later = NOW + REMOTE_SEARCH_COOLDOWN + timedelta(minutes=1)
@@ -147,6 +147,11 @@ def test_rediscover_throttle_counts_gets(client, app, monkeypatch):
     try:
         media = db.get(Media, media_id)
         media.last_remote_search_at = NOW - REMOTE_SEARCH_COOLDOWN - timedelta(minutes=1)
+        row = db.get(Download, download_id)
+        row.state = "failed"
+        row.error_code = "NO_LINK"
+        row.finished_at = later - timedelta(hours=1)
+        row.next_retry_at = None
         db.commit()
     finally:
         db.close()
@@ -258,7 +263,7 @@ def test_ingest_other_versions_shares_the_remote_search_limit(client, app):
             setting.value = BASE
         provider = db.query(Provider).filter(Provider.type == "wawacity").one()
         provider.enabled = True
-        media.last_remote_search_at = NOW
+        media.last_remote_search_at = NOW - timedelta(seconds=1)
         db.commit()
 
         searches = {"count": 0}

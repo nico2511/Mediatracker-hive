@@ -4,6 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HOME = ROOT / "frontend" / "src" / "views" / "HomeView.vue"
+HOME_POSTER_GRID = ROOT / "frontend" / "src" / "components" / "HomePosterGrid.vue"
 MEDIA = ROOT / "frontend" / "src" / "views" / "MediaListView.vue"
 DETAIL = ROOT / "frontend" / "src" / "views" / "MediaDetailView.vue"
 CSS = ROOT / "frontend" / "src" / "styles.css"
@@ -16,7 +17,9 @@ def test_upcoming_week_uses_portrait_poster_grid():
     assert "collapsed-desktop" not in block
     assert "collapsed-mobile" not in block
     assert "PosterCard" in block
-    assert "pc-grid pc-grid--home" in block
+    assert "HomePosterGrid" in block
+    grid = HOME_POSTER_GRID.read_text(encoding="utf-8")
+    assert "poster-grid pc-grid pc-grid--home" in grid
 
 
 def test_media_library_toolbar_has_spacing_before_grid():
