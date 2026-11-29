@@ -357,6 +357,13 @@ class StremioAddonSource:
                 "L'addon a refusé la requête.",
                 retryable=True,
             )
+        if response.status_code == 429:
+            record_source_request(SOURCE_STREMIO_ADDONS, error=True)
+            raise SourceFetchError(
+                "RATE_LIMIT",
+                "L'addon a renvoyé HTTP 429.",
+                retryable=True,
+            )
         if response.status_code != 200:
             record_source_request(SOURCE_STREMIO_ADDONS, error=True)
             raise SourceFetchError(

@@ -51,6 +51,9 @@ def test_metro_activity_with_runs(client, app):
     reset_metro_instrumentation_state()
     factory = app.state.session_factory
     load_pass_collection_flag(factory)
+    from datetime import datetime, timedelta, timezone
+
+    now_blocked = datetime.now(timezone.utc)
     record_task_run(station="RNG5", trigger="event", outcome="ok", duration_ms=1800, edge_id="C16")
     record_task_run(
         station="DL1",
@@ -58,6 +61,8 @@ def test_metro_activity_with_runs(client, app):
         outcome="blocked",
         blocked_by="ADB1:AUTH_BLOCKED",
         edge_id="C06",
+        open_run=True,
+        started_at=now_blocked - timedelta(minutes=2),
     )
     flush_pass_buffer(factory)
     resp = client.get("/api/v1/metro/activity?hours=24")

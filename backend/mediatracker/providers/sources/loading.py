@@ -112,8 +112,13 @@ def sources_for_catalog(db: Session, settings: Settings) -> list[tuple[int, str,
 
 
 def remote_links_source(db: Session, settings: Settings, type_name: str) -> tuple[int, object] | None:
-    from mediatracker.core.source_availability import source_usable
+    from datetime import datetime, timezone
 
+    from mediatracker.core.source_availability import source_usable
+    from mediatracker.core.source_fetch_cooldown import source_in_cooldown
+
+    if source_in_cooldown(type_name, datetime.now(timezone.utc)):
+        return None
     if not source_usable(db, settings, type_name):
         return None
     delay = _int_setting(db, "source_request_delay_seconds", settings.source_request_delay_seconds)

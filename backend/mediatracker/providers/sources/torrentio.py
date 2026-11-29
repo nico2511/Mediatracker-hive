@@ -250,6 +250,13 @@ class TorrentioSource:
                 "Torrentio a refusé la requête.",
                 retryable=True,
             )
+        if response.status_code == 429:
+            record_source_request(SOURCE_TORRENTIO, error=True)
+            raise SourceFetchError(
+                "RATE_LIMIT",
+                "Torrentio a renvoyé HTTP 429.",
+                retryable=True,
+            )
         if response.status_code != 200:
             record_source_request(SOURCE_TORRENTIO, error=True)
             raise SourceFetchError(

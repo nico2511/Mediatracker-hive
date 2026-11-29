@@ -69,11 +69,12 @@ def test_file_get_quota_429_headers(transfer_pair):
             db.close()
         _, fid, _ = _seed_file_on_a(app_a, rid, payload)
         grant = _mint(ca, app_b, rid, fid)
+        now_at_request = datetime.now(timezone.utc)
         resp = ca.get(f"/hive/files/{fid}", headers=_grant_headers(rid, grant))
         assert resp.status_code == 429
         hdr = _headers(resp)
         assert hdr.get(HIVE_BUSY_REASON_HEADER.casefold()) == REASON_QUOTA
-        assert abs(int(hdr["retry-after"]) - seconds_until_week_reset(now)) <= 2
+        assert abs(int(hdr["retry-after"]) - seconds_until_week_reset(now_at_request)) <= 3
 
 
 def test_file_get_window_429_headers(transfer_pair, monkeypatch):

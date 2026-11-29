@@ -126,6 +126,69 @@ def test_instrument_worker_sleep_uses_measured_duration(client, app):
         assert row.duration_ms == 12
 
 
+def test_slow_idle_step_writes_nothing_pass(client, app):
+    login(client)
+    factory = app.state.session_factory
+    with factory() as db:
+        from mediatracker.metro.collection import set_collection_duration
+
+        set_collection_duration(db, "1h")
+        db.commit()
+    load_pass_collection_flag(factory)
+    instrument_worker_labeled_step("Notifications", 800, failed=False, did_work=False)
+    assert flush_pass_buffer(factory) == 1
+    with factory() as db:
+        row = db.scalar(select(TaskRun).where(TaskRun.station == "NOT2"))
+        assert row is not None
+        assert row.outcome == "nothing"
+        assert row.duration_ms == 800
+
+
+def test_fast_idle_step_still_silent(client, app):
+    login(client)
+    factory = app.state.session_factory
+    with factory() as db:
+        from mediatracker.metro.collection import set_collection_duration
+
+        set_collection_duration(db, "1h")
+        db.commit()
+    load_pass_collection_flag(factory)
+    instrument_worker_labeled_step("Notifications", 50, failed=False, did_work=False)
+    assert flush_pass_buffer(factory) == 0
+
+
+def test_unmapped_hive_gossip_label_instruments_ruc3(client, app):
+    login(client)
+    factory = app.state.session_factory
+    with factory() as db:
+        from mediatracker.metro.collection import set_collection_duration
+
+        set_collection_duration(db, "1h")
+        db.commit()
+    load_pass_collection_flag(factory)
+    instrument_worker_labeled_step("Hive gossip", 600, failed=False, did_work=False)
+    assert flush_pass_buffer(factory) == 1
+    with factory() as db:
+        row = db.scalar(select(TaskRun).where(TaskRun.station == "RUC3"))
+        assert row is not None
+
+
+def test_track_task_skips_sub_half_second_background(client, app):
+    from mediatracker.core.metrics.worker_counters import TASK_CLASSIFY, reset_worker_metrics, track_task
+
+    factory = app.state.session_factory
+    with factory() as db:
+        reset_worker_metrics(db)
+        db.commit()
+    with track_task(TASK_CLASSIFY):
+        pass
+    with factory() as db:
+        from mediatracker.core.metrics.worker_counters import load_worker_metrics
+
+        metrics = load_worker_metrics(db)
+        assert metrics["tasks"].get(TASK_CLASSIFY) is None
+
+
 def test_worker_sleep_measured_is_below_planned():
     """Le sommeil enregistré doit refléter le wait réel, pas la durée planifiée."""
     from mediatracker.metro.record import _monotonic

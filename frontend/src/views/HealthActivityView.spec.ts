@@ -2,6 +2,7 @@ import { mount, flushPromises } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRouter, createWebHistory } from "vue-router";
 
+import { METRO_ACTIVITY_LIVE_POLL_MS } from "../constants/uiPollIntervals";
 import HealthActivityView from "./HealthActivityView.vue";
 
 const sampleBody = {
@@ -171,6 +172,145 @@ describe("HealthActivityView — mobile (≤720 px)", () => {
     expect(wrapper.findAll(".acc-b")).toHaveLength(1);
     await toggle.trigger("click");
     expect(wrapper.findAll(".acc-b")).toHaveLength(0);
+  });
+});
+
+function setVisibilityState(state: DocumentVisibilityState) {
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    get: () => state,
+  });
+  Object.defineProperty(document, "hidden", {
+    configurable: true,
+    get: () => state === "hidden",
+  });
+}
+
+describe("HealthActivityView — mode En direct", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    setVisibilityState("visible");
+  });
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    setVisibilityState("visible");
+    const { api } = await import("../api");
+    vi.mocked(api).mockReset();
+    vi.mocked(api).mockResolvedValue(sampleBody);
+  });
+
+  it("désactive le mode direct par défaut", async () => {
+    const wrapper = await mountActivity();
+    const toggle = wrapper.get('[data-testid="metro-live-toggle"]');
+    expect((toggle.element as HTMLInputElement).checked).toBe(false);
+    expect(wrapper.find(".metro-live-toggle.is-on").exists()).toBe(false);
+  });
+
+  it("déclenche un polling périodique sans chevauchement", async () => {
+    const { api } = await import("../api");
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const release: Array<() => void> = [];
+    vi.mocked(api).mockImplementation(
+      () =>
+        new Promise<typeof sampleBody>((resolve) => {
+          inFlight += 1;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          release.push(() => {
+            inFlight -= 1;
+            resolve(sampleBody);
+          });
+        }),
+    );
+
+    const wrapper = await mountActivity();
+    release.splice(0).forEach((done) => done());
+    await flushPromises();
+
+    const callsAfterMount = vi.mocked(api).mock.calls.length;
+    await wrapper.get('[data-testid="metro-live-toggle"]').setValue(true);
+    await vi.advanceTimersByTimeAsync(0);
+    await flushPromises();
+    expect(vi.mocked(api).mock.calls.length).toBeGreaterThan(callsAfterMount);
+    expect(release.length).toBeGreaterThan(0);
+
+    await vi.advanceTimersByTimeAsync(METRO_ACTIVITY_LIVE_POLL_MS);
+    await flushPromises();
+    expect(inFlight).toBeGreaterThan(0);
+
+    release.splice(0).forEach((done) => done());
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(METRO_ACTIVITY_LIVE_POLL_MS);
+    await flushPromises();
+
+    expect(maxInFlight).toBeLessThanOrEqual(1);
+    release.splice(0).forEach((done) => done());
+    await flushPromises();
+    wrapper.unmount();
+  });
+
+  it("arrête le polling à la désactivation, au passage en arrière-plan et au démontage", async () => {
+    const { api } = await import("../api");
+    const wrapper = await mountActivity();
+    await wrapper.get('[data-testid="metro-live-toggle"]').setValue(true);
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(METRO_ACTIVITY_LIVE_POLL_MS);
+    await flushPromises();
+    const callsWhileOn = vi.mocked(api).mock.calls.length;
+
+    await wrapper.get('[data-testid="metro-live-toggle"]').setValue(false);
+    await vi.advanceTimersByTimeAsync(METRO_ACTIVITY_LIVE_POLL_MS * 3);
+    await flushPromises();
+    expect(vi.mocked(api).mock.calls.length).toBe(callsWhileOn);
+
+    await wrapper.get('[data-testid="metro-live-toggle"]').setValue(true);
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(METRO_ACTIVITY_LIVE_POLL_MS);
+    await flushPromises();
+    const callsBeforeHide = vi.mocked(api).mock.calls.length;
+
+    setVisibilityState("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(METRO_ACTIVITY_LIVE_POLL_MS * 3);
+    await flushPromises();
+    expect(vi.mocked(api).mock.calls.length).toBe(callsBeforeHide);
+
+    setVisibilityState("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(METRO_ACTIVITY_LIVE_POLL_MS);
+    await flushPromises();
+    expect(vi.mocked(api).mock.calls.length).toBeGreaterThan(callsBeforeHide);
+
+    const callsBeforeUnmount = vi.mocked(api).mock.calls.length;
+    wrapper.unmount();
+    await vi.advanceTimersByTimeAsync(METRO_ACTIVITY_LIVE_POLL_MS * 3);
+    await flushPromises();
+    expect(vi.mocked(api).mock.calls.length).toBe(callsBeforeUnmount);
+  });
+
+  it("préserve la sélection pendant un rafraîchissement en direct", async () => {
+    const router = createRouter({
+      history: createWebHistory(),
+      routes: [{ path: "/", component: { template: "<div />" } }],
+    });
+    await router.push({ query: { station: "RNG5", niveau: "2" } });
+    const wrapper = mount(HealthActivityView, {
+      global: { plugins: [router] },
+    });
+    await flushPromises();
+    expect(wrapper.get('[data-testid="metro-level-2"]').classes()).toContain("on");
+    expect(wrapper.text()).toContain("Finalisation");
+
+    await wrapper.get('[data-testid="metro-live-toggle"]').setValue(true);
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(METRO_ACTIVITY_LIVE_POLL_MS);
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="metro-level-2"]').classes()).toContain("on");
+    expect(wrapper.text()).toContain("Finalisation");
+    wrapper.unmount();
   });
 });
 

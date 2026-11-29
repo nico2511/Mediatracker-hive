@@ -1877,6 +1877,10 @@ form.inline label {
   font-size: 0.88rem;
 }
 
+.fiche-eps .fiche-ep > .ep-profile-repl {
+  grid-column: 1 / -1;
+}
+
 .fiche-season-heading {
   margin: 0;
   font-size: 1rem;
@@ -8205,6 +8209,50 @@ body.trailer-player-open {
 .crumbs .cur {
   color: var(--text);
   font-weight: 700;
+}
+.nav-row-trailing {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.metro-live-toggle {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.55rem;
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  padding: 0.3rem 0.55rem 0.3rem 0.7rem;
+}
+label.metro-live-toggle.switch-line > span:first-child:not(.hint) {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+label.metro-live-toggle.switch-line > .switch {
+  margin-left: 0;
+}
+.metro-live-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.metro-live-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: transparent;
+  opacity: 0;
+  transition: opacity 0.15s ease, background 0.15s ease;
+}
+.metro-live-toggle.is-on .metro-live-dot {
+  opacity: 1;
+  background: var(--ok);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ok) 35%, transparent);
+}
+.metro-live-toggle.is-on {
+  color: var(--text);
 }
 .collect {
   display: inline-flex;

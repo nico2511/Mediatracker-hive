@@ -193,11 +193,22 @@ def _forget_aria2_gid(
         logger.info("Suppression aria2 ignorée pour le téléchargement %s.", label)
 
 
-def cancel_job(db: Session, row: Download, downloader, *, now: datetime, settings: Settings | None = None) -> None:
+def cancel_job(
+    db: Session,
+    row: Download,
+    downloader,
+    *,
+    now: datetime,
+    settings: Settings | None = None,
+    debrid=None,
+) -> None:
     if row.state in {"done", "cancelled"}:
         return
     if row.state == "post_processing":
         raise RuntimeError("POST_PROCESSING")
+    from mediatracker.core.magnet_wait import release_magnet_wait
+
+    release_magnet_wait(debrid, row, reason="annulation")
     _forget_aria2_gid(downloader, row.handle, download_id=row.id, delete_files=True)
     row.state = "cancelled"
     row.finished_at = now
@@ -973,25 +984,56 @@ def _start_pending(
             continue
         # Drop the read transaction before AllDebrid. One item, then commit.
         _commit(db)
-        outcome = _begin(
-            db,
-            row,
-            now,
-            preference,
-            debrid_row,
-            debrid,
-            downloader_row,
-            downloader,
-            settings,
-            disk_free,
-            known,
-        )
-        _commit(db)
+        try:
+            outcome = _begin(
+                db,
+                row,
+                now,
+                preference,
+                debrid_row,
+                debrid,
+                downloader_row,
+                downloader,
+                settings,
+                disk_free,
+                known,
+            )
+            _commit(db)
+        except Exception:
+            logger.exception("Démarrage pending inattendu. job=%s", row.id)
+            db.rollback()
+            _schedule_retry(db, row, "INTERNAL", "Erreur interne pendant le démarrage.", now)
+            _commit(db)
+            continue
         if outcome == "paused":
             break
         if outcome != "started":
             continue
         started += 1
+
+
+def _abandon_orphan_magnet_after_other_source_found(
+    debrid,
+    row: Download,
+    item: MediaItem,
+    now: datetime,
+    outcome,
+    orphan_magnet_id: str,
+) -> None:
+    """Drop a pending AllDebrid magnet when another source already found a usable link."""
+    from mediatracker.core.magnet_wait import abandon_magnet_wait, log_magnet_wait_end
+
+    if not orphan_magnet_id:
+        return
+    log_magnet_wait_end(row, item, now, ended="abandonnée", next_step="autre source")
+    current = (row.debrid_magnet_id or "").strip()
+    if current == orphan_magnet_id:
+        abandon_magnet_wait(debrid, row)
+    elif hasattr(debrid, "delete_magnet"):
+        try:
+            debrid.delete_magnet(orphan_magnet_id)
+        except Exception:
+            pass
 
 
 def _begin(
@@ -1015,10 +1057,16 @@ def _begin(
         _fail(db, row, "NO_ITEM", "Épisode introuvable.", now)
         return "waiting"
     if media.on_hold and not row.forced:
+        from mediatracker.core.magnet_wait import release_magnet_wait
+
+        release_magnet_wait(debrid, row, reason="on_hold")
         return "waiting"
     if not row.forced:
         _claim_library_video(db, settings, media, item, now)
     if not row.forced and _already_local(db, item, now, settings):
+        from mediatracker.core.magnet_wait import release_magnet_wait
+
+        release_magnet_wait(debrid, row, reason="fichier déjà local")
         if _sibling_already_obtained(db, row):
             _mark_obtained(row, now)
             return "waiting"
@@ -1051,6 +1099,9 @@ def _begin(
         row.error = AUTH_BLOCKED_MESSAGE
         return "paused"
     if row.error_code in (REDISCOVER, REDISCOVER_RESERVED):
+        from mediatracker.core.profile_attempt_orchestration import reset_download_poll_to_anchor_after_repli
+
+        reset_download_poll_to_anchor_after_repli(db, media, settings, row)
         _rediscover(
             db,
             settings,
@@ -1118,6 +1169,7 @@ def _begin(
             order = _usable_download_sources(db, media, settings)
             for index, name in enumerate(order):
                 defer_final = index < len(order) - 1
+                prev_orphan_magnet_id = (row.debrid_magnet_id or "").strip() if is_magnet_wait(row) else ""
                 outcome = _from_named_source(
                     db,
                     name,
@@ -1139,10 +1191,18 @@ def _begin(
                         _record_download_source_switch(db, row, media, item, order[index], order[index + 1], now=now)
                     continue
                 found = outcome
+                if prev_orphan_magnet_id:
+                    _abandon_orphan_magnet_after_other_source_found(
+                        debrid, row, item, now, outcome, prev_orphan_magnet_id
+                    )
                 reset_source_rounds(row)
                 break
             if found is not None:
                 break
+            if is_magnet_wait(row):
+                row.state = "pending"
+                _commit(db)
+                return "waiting"
             if peek_next_download_profile_repli(db, media, settings, row) is None:
                 break
             slot_reused = remote_search_reserved_same_pass(media, now)
@@ -1169,6 +1229,10 @@ def _begin(
         duration_ms=take_adb3_unlock_ms(),
     )
     if found is None:
+        if is_magnet_wait(row):
+            row.state = "pending"
+            _commit(db)
+            return "waiting"
         composed = compose_download_pass_failure(row, order)
         if composed is not None:
             code, message = composed
@@ -1183,9 +1247,10 @@ def _begin(
                 settings,
                 now,
                 fast_wawacity_poll=wawacity_had_no_stored_links(row),
+                debrid=debrid,
             )
         elif row.state != "failed":
-            _fail(db, row, code, french_error(code, message), now)
+            _fail(db, row, code, french_error(code, message), now, debrid=debrid)
             if wawacity_had_no_stored_links(row):
                 _fast_source_poll(db, media, settings, now)
             else:
@@ -1356,10 +1421,22 @@ def _zero_too_long(row: Download, now: datetime) -> bool:
     return now - started >= ZERO_PROGRESS_LIMIT
 
 
-def _hand_off(db: Session, row: Download, now: datetime, downloader, code: str, message: str | None) -> None:
+def _hand_off(
+    db: Session,
+    row: Download,
+    now: datetime,
+    downloader,
+    code: str,
+    message: str | None,
+    *,
+    debrid=None,
+) -> None:
     """Forget the current link and let the same tick try the next hoster or Comet."""
     if row.state == "failed":
         return
+    from mediatracker.core.magnet_wait import release_magnet_wait
+
+    release_magnet_wait(debrid, row, reason=f"hand_off:{code}")
     handle = row.handle
     row.handle = None
     _forget_aria2_gid(downloader, handle, download_id=row.id, delete_files=True)

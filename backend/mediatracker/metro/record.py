@@ -372,6 +372,7 @@ def record_task_run(
     media_id: int | None = None,
     started_at: datetime | None = None,
     finished_at: datetime | None = None,
+    open_run: bool = False,
     duration_ms: int | None = None,
 ) -> int | None:
     try:
@@ -382,6 +383,12 @@ def record_task_run(
         if parent_run_id is None and parent_local is None:
             parent_local = _get_current_run_local()
         resolved_media = media_id if media_id is not None else _media_id_from_subject(subject_ref)
+        if open_run:
+            resolved_finished: datetime | None = None
+        elif finished_at is not None:
+            resolved_finished = finished_at
+        else:
+            resolved_finished = moment
         payload = {
             "op": "insert",
             "line": station_line(station),
@@ -398,7 +405,7 @@ def record_task_run(
             "waiting_on": waiting_on,
             "outcome": outcome,
             "started_at": moment,
-            "finished_at": finished_at if finished_at is not None else moment,
+            "finished_at": resolved_finished,
             "heartbeat_at": moment,
             "duration_ms": duration_ms,
         }
@@ -461,7 +468,7 @@ def record_blocked_continuous(
             blocked_by=blocked_by,
             cause=cause,
             edge_id=edge,
-            finished_at=None,
+            open_run=True,
         )
         if local_id is not None:
             with _LOCK:
@@ -501,7 +508,7 @@ def touch_adb2_magnet_wait(
             media_id=media_id,
             sequence_id=sequence_id or sequence_for_download(download_id),
             edge_id=edge_between("DL1", "ADB2", "attend"),
-            finished_at=None,
+            open_run=True,
         )
         if local_id is not None:
             with _LOCK:

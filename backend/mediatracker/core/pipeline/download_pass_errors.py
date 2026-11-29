@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from mediatracker.core.magnet_wait import ALLDEBRID_WAIT_CODE
 from mediatracker.core.pipeline.source_attempt_journal import format_source_attempt_message
 from mediatracker.core.source_state import _source_label
 
 _PASS_ATTR = "_download_pass_verdicts"
-_BLOCKING_CODES = frozenset({"AUTH_BLOCKED", "DISK_FULL"})
+_BLOCKING_CODES = frozenset({"AUTH_BLOCKED", "DISK_FULL", ALLDEBRID_WAIT_CODE})
 _SEPARATOR = " · "
 
 

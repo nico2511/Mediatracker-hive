@@ -118,10 +118,45 @@ def log_magnet_wait_end(
 
 def abandon_magnet_wait(debrid, row: Download) -> None:
     magnet_id = (row.debrid_magnet_id or "").strip()
-    if magnet_id and hasattr(debrid, "delete_magnet"):
+    if magnet_id and debrid is not None and hasattr(debrid, "delete_magnet"):
         try:
             debrid.delete_magnet(magnet_id)
         except Exception:
             pass
     row.debrid_magnet_id = None
     clear_magnet_wait_flags(row)
+
+
+def release_magnet_wait(debrid, row: Download, *, reason: str) -> bool:
+    """Leave ALLDEBRID_WAIT without losing the magnet id when debrid is unavailable."""
+    waiting = is_magnet_wait(row)
+    magnet_id = (row.debrid_magnet_id or "").strip()
+    if not waiting and not magnet_id:
+        return False
+    if debrid is not None and magnet_id:
+        try:
+            if hasattr(debrid, "delete_magnet"):
+                debrid.delete_magnet(magnet_id)
+            row.debrid_magnet_id = None
+            clear_magnet_wait_flags(row)
+            logger.info("AllDebrid — attente aimant libérée (%s). job=%s", reason, row.id)
+            return True
+        except Exception:
+            clear_magnet_wait_flags(row)
+            logger.info(
+                "AllDebrid — attente aimant marquée pour purge (%s). job=%s magnet=%s",
+                reason,
+                row.id,
+                magnet_id,
+            )
+            return True
+    if waiting:
+        clear_magnet_wait_flags(row)
+        logger.info(
+            "AllDebrid — attente aimant marquée pour purge (%s). job=%s magnet=%s",
+            reason,
+            row.id,
+            magnet_id or "?",
+        )
+        return True
+    return False

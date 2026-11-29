@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 
 import { api, userFacingApiError } from "../api";
+import { METRO_ACTIVITY_LIVE_POLL_MS } from "../constants/uiPollIntervals";
 import {
   blockBannerText,
   formatPassCount,
@@ -24,6 +25,13 @@ import MetroMapSvg from "./metro/MetroMapSvg.vue";
 import MetroStationPanel from "./metro/MetroStationPanel.vue";
 
 const HOURS = 24;
+
+const liveEnabled = ref(false);
+let livePollTimer: ReturnType<typeof setTimeout> | null = null;
+let livePollInFlight = false;
+let livePollGeneration = 0;
+let livePausedForHidden = false;
+let livePollingActive = false;
 
 const route = useRoute();
 const router = useRouter();
@@ -195,6 +203,98 @@ async function load() {
   }
 }
 
+function clearLivePollTimer() {
+  if (livePollTimer !== null) {
+    clearTimeout(livePollTimer);
+    livePollTimer = null;
+  }
+}
+
+function stopLivePoll() {
+  livePollGeneration += 1;
+  clearLivePollTimer();
+  livePollInFlight = false;
+  livePollingActive = false;
+}
+
+async function refreshLive() {
+  const gen = livePollGeneration;
+  try {
+    const next = await api<MetroActivityBody>(`/api/v1/metro/activity?hours=${HOURS}`);
+    if (!livePollingActive || gen !== livePollGeneration) {
+      return;
+    }
+    body.value = next;
+  } catch {
+    // Rafraîchissement silencieux : conserver les données affichées.
+  }
+}
+
+function scheduleLivePoll(delay = METRO_ACTIVITY_LIVE_POLL_MS) {
+  clearLivePollTimer();
+  if (!livePollingActive || !liveEnabled.value || livePausedForHidden) {
+    return;
+  }
+  const gen = livePollGeneration;
+  livePollTimer = setTimeout(() => {
+    if (gen !== livePollGeneration) {
+      return;
+    }
+    void runLivePollCycle();
+  }, delay);
+}
+
+async function runLivePollCycle() {
+  if (!livePollingActive || !liveEnabled.value || livePausedForHidden) {
+    return;
+  }
+  if (document.visibilityState !== "visible") {
+    scheduleLivePoll();
+    return;
+  }
+  if (livePollInFlight) {
+    scheduleLivePoll();
+    return;
+  }
+  livePollInFlight = true;
+  const gen = livePollGeneration;
+  try {
+    await refreshLive();
+  } finally {
+    livePollInFlight = false;
+    if (
+      gen !== livePollGeneration ||
+      !livePollingActive ||
+      !liveEnabled.value ||
+      livePausedForHidden
+    ) {
+      return;
+    }
+    scheduleLivePoll(METRO_ACTIVITY_LIVE_POLL_MS);
+  }
+}
+
+function startLivePoll(immediate = false) {
+  stopLivePoll();
+  if (!liveEnabled.value || livePausedForHidden) {
+    return;
+  }
+  livePollingActive = true;
+  scheduleLivePoll(immediate ? 0 : METRO_ACTIVITY_LIVE_POLL_MS);
+}
+
+function onLiveVisibilityChange() {
+  if (document.hidden) {
+    livePausedForHidden = true;
+    clearLivePollTimer();
+    return;
+  }
+  livePausedForHidden = false;
+  if (livePollingActive && liveEnabled.value) {
+    void runLivePollCycle();
+  }
+}
+
 function onSelectStation(id: string) {
   selectedEdgeId.value = null;
   selectedStationId.value = id;
@@ -332,11 +432,26 @@ function onPlanPointerUp(event: PointerEvent) {
   host?.classList.remove("is-panning");
 }
 
+watch(liveEnabled, (on) => {
+  if (on) {
+    startLivePoll(true);
+  } else {
+    stopLivePoll();
+  }
+});
+
 onMounted(() => {
   syncMobile();
   mapZoom.value = readStoredMapZoom();
   window.addEventListener("resize", syncMobile);
+  document.addEventListener("visibilitychange", onLiveVisibilityChange);
   void load();
+});
+
+onUnmounted(() => {
+  stopLivePoll();
+  window.removeEventListener("resize", syncMobile);
+  document.removeEventListener("visibilitychange", onLiveVisibilityChange);
 });
 
 watch(mapZoom, (value) => {
@@ -462,11 +577,32 @@ watch(
             </span>
           </nav>
         </div>
-        <span class="collect">
-          <span>Collecte</span>
-          <b>{{ collection?.active ? "active" : "inactive" }}</b>
-          <span v-if="collection?.active">· {{ formatCollectionUntil() }}</span>
-        </span>
+        <div class="nav-row-trailing row" style="gap: 0.65rem">
+          <label
+            class="metro-live-toggle switch-line compact"
+            :class="{ 'is-on': liveEnabled }"
+          >
+            <span class="metro-live-label">
+              <span class="metro-live-dot" aria-hidden="true" />
+              En direct
+            </span>
+            <span class="switch">
+              <input
+                v-model="liveEnabled"
+                type="checkbox"
+                role="switch"
+                :aria-checked="liveEnabled"
+                data-testid="metro-live-toggle"
+              />
+              <span class="switch-ui" aria-hidden="true" />
+            </span>
+          </label>
+          <span class="collect">
+            <span>Collecte</span>
+            <b>{{ collection?.active ? "active" : "inactive" }}</b>
+            <span v-if="collection?.active">· {{ formatCollectionUntil() }}</span>
+          </span>
+        </div>
       </div>
 
       <div class="legend metro-legend" aria-label="Légende des correspondances">

@@ -414,6 +414,13 @@ class CometSource:
                 "Cette instance Comet refuse la recherche sans débrideur.",
                 retryable=True,
             )
+        if response.status_code == 429:
+            record_source_request(SOURCE_COMET, error=True)
+            raise SourceFetchError(
+                "RATE_LIMIT",
+                "Comet a renvoyé HTTP 429.",
+                retryable=True,
+            )
         if response.status_code != 200:
             record_source_request(SOURCE_COMET, error=True)
             raise SourceFetchError(

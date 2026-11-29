@@ -1,5 +1,6 @@
 """Download-row transitions shared by the queue and the network steps."""
 
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -26,6 +27,14 @@ from mediatracker.providers.downloaders.aria2 import scrub_url
 from mediatracker.settings_int import int_setting as _int_setting
 
 _SOURCE_SWITCH_JOURNAL_COOLDOWN = timedelta(hours=1)
+_INGEST_MEMO_LOCK = threading.Lock()
+_INGEST_MEMO: dict[tuple[int, int, str, str], bool] = {}
+INGEST_MEMO_MAX = 256
+
+
+def clear_ingest_other_versions_memo() -> None:
+    with _INGEST_MEMO_LOCK:
+        _INGEST_MEMO.clear()
 
 
 def _commit(db: Session) -> None:
@@ -309,6 +318,7 @@ def advance_download_profile_repli(
     if nxt is None:
         return False
     row.poll_quality_profile_id = nxt.profile_id
+    row._download_repli_advanced = True
     _record_download_profile_repli_switch(db, row, media, item, nxt.profile, rank=nxt.rank, now=now)
     return True
 
@@ -475,6 +485,12 @@ def _ingest_other_versions(
     if not specs:
         return False
     slot_reused = remote_search_reserved_same_pass(media, now)
+    profile_tick = int(getattr(specs[0], "quality_profile_id", None) or 0)
+    tick = now.isoformat() if now.tzinfo else now.replace(tzinfo=timezone.utc).isoformat()
+    remote_stamp = ""
+    if media.last_remote_search_at is not None:
+        remote_stamp = media.last_remote_search_at.isoformat()
+    ingest_key = (media.id, profile_tick, tick, remote_stamp)
     if not slot_reused and not begin_remote_search(media, now, db, settings):
         logger.info(
             "Repli de version ignoré pour le média %s (%s).",
@@ -494,21 +510,36 @@ def _ingest_other_versions(
     from mediatracker.db.session import apply_with_retry, bind_session_factory
 
     factory = bind_session_factory(db)
+    from mediatracker.core.source_fetch_cooldown import apply_fetch_error_cooldown, source_in_cooldown
+    from mediatracker.providers.base import SourceFetchError
+
+    version_discovery_done = False
+    memo_checked = False
     for spec in specs:
         crit = attempt_selection_criteria(spec)
         preferences = preferences_for(spec)
         for type_name in order:
+            if source_in_cooldown(type_name, now):
+                continue
             entry = for_type(type_name)
             if entry is None or "links" not in getattr(entry, "capabilities", frozenset()):
+                continue
+            if type_name in {"wawacity", "free_telecharger"} and version_discovery_done:
                 continue
             opened = remote_links_source(db, settings, type_name)
             if opened is None:
                 continue
             provider_id, source = opened
             cache = getattr(source, "cache", None)
-            if cache is not None and hasattr(cache, "begin_bypass"):
+            if cache is not None and hasattr(cache, "begin_bypass") and not slot_reused:
                 cache.begin_bypass()
+            if not memo_checked:
+                with _INGEST_MEMO_LOCK:
+                    if ingest_key in _INGEST_MEMO:
+                        return _INGEST_MEMO[ingest_key]
+                memo_checked = True
             payload: dict | None = None
+            version_source = type_name in {"wawacity", "free_telecharger"}
             try:
                 results = _search(
                     source,
@@ -547,12 +578,21 @@ def _ingest_other_versions(
                     "preference": preference,
                     "now": now,
                 }
+            except SourceFetchError as exc:
+                apply_fetch_error_cooldown(type_name, exc, now)
+                logger.info("Repli de version ignoré sur %s pour le média %s (%s).", type_name, media.id, exc.code)
+                if exc.challenge or exc.retryable:
+                    with _INGEST_MEMO_LOCK:
+                        _INGEST_MEMO[ingest_key] = False
+                    return False
             except Exception:
                 logger.info("Repli de version ignoré sur %s pour le média %s.", type_name, media.id)
             finally:
                 if cache is not None and hasattr(cache, "end_bypass"):
                     cache.end_bypass()
                 close_source(source)
+                if version_source:
+                    version_discovery_done = True
             if payload is None:
                 continue
 
@@ -574,7 +614,15 @@ def _ingest_other_versions(
                 return before is None and after is not None
 
             if apply_with_retry(factory, f"Réingest {type_name}", _apply):
+                with _INGEST_MEMO_LOCK:
+                    if len(_INGEST_MEMO) >= INGEST_MEMO_MAX:
+                        _INGEST_MEMO.clear()
+                    _INGEST_MEMO[ingest_key] = True
                 return True
+    with _INGEST_MEMO_LOCK:
+        if len(_INGEST_MEMO) >= INGEST_MEMO_MAX:
+            _INGEST_MEMO.clear()
+        _INGEST_MEMO[ingest_key] = False
     return False
 
 
@@ -653,7 +701,10 @@ def _remember_skip(row: Download, link_id: int) -> None:
     row.skipped_link_ids = skipped
 
 
-def _fail(db: Session, row: Download, code: str, message: str, now: datetime) -> None:
+def _fail(db: Session, row: Download, code: str, message: str, now: datetime, *, debrid=None) -> None:
+    from mediatracker.core.magnet_wait import release_magnet_wait
+
+    release_magnet_wait(debrid, row, reason=f"échec:{code}")
     row.state = "failed"
     row.error_code = code
     row.error = scrub_url(message)[:500]

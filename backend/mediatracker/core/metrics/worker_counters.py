@@ -32,6 +32,7 @@ SOURCE_STREMIO_ADDONS = "stremio_addons"
 SOURCE_ALLDEBRID = "alldebrid"
 
 PERSIST_MIN_INTERVAL_S = 60.0
+_MIN_BACKGROUND_TRACK_S = 0.5
 
 _BACKGROUND_TASKS = frozenset({TASK_LIBRARY_SCAN, TASK_CLASSIFY, TASK_VERIFY_ALL})
 
@@ -114,7 +115,8 @@ def track_task(name: str, *, low_priority: bool | None = None) -> Iterator[None]
             else:
                 _active_tasks[name] = count
         elapsed = time.monotonic() - started
-        record_task_duration(name, elapsed)
+        if name not in _BACKGROUND_TASKS or elapsed >= _MIN_BACKGROUND_TRACK_S:
+            record_task_duration(name, elapsed)
 
 
 def record_task_duration(name: str, seconds: float) -> None:

@@ -56,9 +56,11 @@ def test_sse_fiche_stream_never_commits(client, app, monkeypatch):
     from sqlalchemy.orm import Session
 
     from mediatracker.api.v1.progress_stream import hub_for_app
+    from mediatracker.core.attach_deferred import join_pending
 
     login(client)
     media = _series(client)
+    join_pending()
     commits = 0
     original_commit = Session.commit
 

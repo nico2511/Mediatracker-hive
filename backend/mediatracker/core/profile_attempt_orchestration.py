@@ -190,6 +190,69 @@ def resolve_download_poll_profile(
     return PollProfileResolution(profile=principal, explicit=False, missing_explicit=False)
 
 
+def reset_download_poll_to_anchor(
+    db: Session,
+    media: Media,
+    settings: Settings,
+    download: Download,
+) -> None:
+    """Remet le profil de sondage sur le profil d'ancrage (recherche forcée)."""
+    try:
+        principal = load_profile_chain(db, media, settings).principal
+    except ProfileResolveError:
+        download.poll_quality_profile_id = None
+        return
+    pid = getattr(principal, "quality_profile_id", None)
+    download.poll_quality_profile_id = int(pid) if pid is not None else None
+
+
+def download_profile_repli_applied(db: Session, download: Download) -> bool:
+    """True when the engine advanced the poll profile (not only an explicit choice at job creation)."""
+    if getattr(download, "_download_repli_advanced", False):
+        return True
+    from sqlalchemy import select
+
+    from mediatracker.db.models import Event
+
+    rows = db.scalars(
+        select(Event)
+        .where(Event.type == "download.profile_repli")
+        .order_by(Event.id.desc())
+        .limit(32)
+    ).all()
+    for ev in rows:
+        payload = ev.payload if isinstance(ev.payload, dict) else {}
+        if payload.get("download_id") == download.id:
+            return True
+    return False
+
+
+def reset_download_poll_to_anchor_after_repli(
+    db: Session,
+    media: Media,
+    settings: Settings,
+    download: Download,
+) -> None:
+    """Nouveau tour REDISCOVER : retenter le profil strict seulement après un repli effectif."""
+    if not download_profile_repli_applied(db, download):
+        return
+    if int(download.source_rounds or 0) <= 0:
+        return
+    pid = getattr(download, "poll_quality_profile_id", None)
+    if pid is None:
+        return
+    try:
+        principal = load_profile_chain(db, media, settings).principal
+    except ProfileResolveError:
+        return
+    anchor = getattr(principal, "quality_profile_id", None)
+    if anchor is None:
+        return
+    if int(pid) == int(anchor):
+        return
+    download.poll_quality_profile_id = int(anchor)
+
+
 def download_attempt_profile(
     db: Session,
     media: Media,

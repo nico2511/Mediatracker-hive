@@ -23,7 +23,7 @@ MANUAL_LINK_USED_JOURNAL = (
 _SOURCE_ATTEMPT_TYPE = "download.source_attempt"
 _MANUAL_LINK_ATTEMPT_TYPE = "download.manual_link"
 _MANUAL_SOURCE_PAGE_TYPE = "download.manual_source_page"
-_ISSUES = frozenset({"found", "empty", "refused", "skipped", "error"})
+_ISSUES = frozenset({"found", "empty", "refused", "skipped", "error", "waiting"})
 
 
 def _aware(moment: datetime) -> datetime:

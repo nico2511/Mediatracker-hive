@@ -124,14 +124,18 @@ def _catchup_cherche_signals(db, settings) -> None:
 
 
 def _hive_gossip_isolated(factory, settings) -> None:
-    from mediatracker.metro.record import _monotonic, account_hourly_station, is_pass_collection_active
+    from mediatracker.metro.record import _monotonic, is_pass_collection_active
+
+    if not is_pass_collection_active():
+        run_worker_hive_gossip_isolated(factory, settings)
+        return
+    from mediatracker.metro.instrument_extensions import instrument_worker_labeled_step
+    from mediatracker.metro.record import safe_instrument
 
     started = _monotonic()
     run_worker_hive_gossip_isolated(factory, settings)
-    if is_pass_collection_active():
-        from mediatracker.metro.record import safe_instrument
-
-        safe_instrument(account_hourly_station, "RUC3", int((_monotonic() - started) * 1000))
+    duration_ms = int((_monotonic() - started) * 1000)
+    safe_instrument(instrument_worker_labeled_step, "Hive gossip", duration_ms, failed=False, did_work=False)
 
 
 def _poll_sources_isolated(factory, settings) -> None:
@@ -174,17 +178,7 @@ def _worker_pass_body(db, settings, factory) -> None:
     commit_retry(db)
     _poll_sources_isolated(factory, settings)
 
-    def _hive_catalog_pass() -> None:
-        from mediatracker.metro.record import _monotonic, account_hourly_station, is_pass_collection_active
-
-        started = _monotonic()
-        sync_hive_catalog(db, settings)
-        if is_pass_collection_active():
-            from mediatracker.metro.record import safe_instrument
-
-            safe_instrument(account_hourly_station, "RUC2", int((_monotonic() - started) * 1000))
-
-    _maybe_session(db, "Hive catalogue", _hive_catalog_pass)
+    _maybe_session(db, "Hive catalogue", lambda: sync_hive_catalog(db, settings))
     _maybe_savepoint(
         db,
         "Hive signaux cherche (rattrapage)",

@@ -12,6 +12,7 @@ from mediatracker.metro.record import (
 )
 
 _MIN_MS = 3
+WORKER_SLOW_STEP_MS = 500
 
 
 def worker_step_result_indicates_work(result: object) -> bool:
@@ -29,6 +30,10 @@ WORKER_LABEL_TO_STATION: dict[str, str] = {
     "Réconciliation aria2": "DL7",
     "Pipeline": "DL5",
     "Scan bibliothèque": "BIB2",
+    "Synchro Jellyfin": "JF2",
+    "Alignement Jellyfin": "JF4",
+    "Hive catalogue": "RUC2",
+    "Hive gossip": "RUC3",
     "Push Jellyfin": "JF5",
     "Hive signaux cherche (rattrapage)": "RUC5",
     "Catalogue": "TMDB1",
@@ -80,6 +85,7 @@ def instrument_worker_labeled_step(
     station = WORKER_LABEL_TO_STATION.get(label)
     if station is None or not is_pass_collection_active():
         return
+    slow_idle = not failed and not did_work and duration_ms >= WORKER_SLOW_STEP_MS
     if failed:
         record_task_run(
             station=station,
@@ -88,7 +94,7 @@ def instrument_worker_labeled_step(
             duration_ms=max(duration_ms, _MIN_MS),
         )
         return
-    if not did_work:
+    if not did_work and not slow_idle:
         record_pass_idle_change(
             station=station,
             state_key="idle",
@@ -97,14 +103,7 @@ def instrument_worker_labeled_step(
             dedupe_same_state=False,
         )
         return
-    if duration_ms >= _MIN_MS:
-        record_task_run(
-            station=station,
-            trigger="schedule",
-            outcome="ok",
-            duration_ms=duration_ms,
-        )
-    else:
+    if did_work and duration_ms < _MIN_MS:
         record_pass_idle_change(
             station=station,
             state_key="idle",
@@ -112,6 +111,13 @@ def instrument_worker_labeled_step(
             trigger="schedule",
             dedupe_same_state=False,
         )
+        return
+    record_task_run(
+        station=station,
+        trigger="schedule",
+        outcome="ok" if did_work else "nothing",
+        duration_ms=max(duration_ms, _MIN_MS),
+    )
 
 
 def instrument_pipeline_pass_tail(

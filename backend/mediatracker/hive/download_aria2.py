@@ -650,6 +650,16 @@ def hive_suggested_filename(media: Media, item: MediaItem, match: HiveCatalogMat
     return f"{media.title}.mkv"[:500]
 
 
+def hive_transfer_engaged(db: Session, row: Download) -> bool:
+    """True when a Hive aria2 transfer is underway, not a bare fetch row."""
+    del db
+    if (row.handle or "").strip():
+        return True
+    if int(row.done_bytes or 0) > 0:
+        return True
+    return float(row.progress or 0) > 0
+
+
 def prepare_hive_aria2_unlock(
     db: Session,
     settings: Settings,
@@ -755,6 +765,9 @@ def prepare_hive_aria2_unlock(
                 reason=wait_msg,
                 now=now,
             )
+            if defer_final and not hive_transfer_engaged(db, row):
+                logger.info("Hive pair occupé, repli source suivante. job=%s", row.id)
+                return None
             defer_hive_peer_busy(row, now, error_message=wait_msg)
             return "waiting"
         try:
@@ -775,6 +788,9 @@ def prepare_hive_aria2_unlock(
                     retry_after=retry_after,
                     uncap_retry=exc.busy_reason == REASON_QUOTA,
                 )
+                if defer_final and not hive_transfer_engaged(db, row):
+                    logger.info("Hive quota pair, repli source suivante. job=%s", row.id)
+                    return None
                 defer_hive_peer_busy_from_remote(
                     row,
                     now,
@@ -856,6 +872,9 @@ def prepare_hive_aria2_unlock(
             reason=HIVE_PEER_BUSY_MESSAGE,
             now=now,
         )
+        if defer_final and not hive_transfer_engaged(db, row):
+            logger.info("Hive aucun pair disponible, repli source suivante. job=%s", row.id)
+            return None
         defer_hive_peer_busy(row, now)
         return "waiting"
 

@@ -397,7 +397,9 @@ def clear_stored_update(db: Session) -> None:
     """Drop a pre-pull update check after the running image has changed."""
     now = datetime.now(timezone.utc).replace(microsecond=0)
     _put(db, _KEY_AVAILABLE, "false", now)
+    _put(db, _KEY_REMOTE, "", now)
     _put(db, _KEY_DETAIL, "", now)
+    _put(db, _KEY_CHECKED, "", now)
 
 
 def _save(db: Session, available: bool, remote: str, detail: str, now: datetime) -> None:

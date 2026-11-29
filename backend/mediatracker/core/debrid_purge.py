@@ -208,7 +208,7 @@ def _owned(db: Session) -> list[Download]:
     return list(
         db.scalars(
             select(Download).where(
-                Download.state == "done",
+                Download.state.in_(("done", "cancelled", "failed")),
                 or_(Download.debrid_link.is_not(None), Download.debrid_magnet_id.is_not(None)),
             )
         ).all()

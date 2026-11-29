@@ -73,6 +73,7 @@ _FRENCH = {
     "LINK_HOST_UNAVAILABLE": "Hébergeur indisponible.",
     "STALLED": f"Aucun progrès depuis {_STALLED_MINUTES} minutes.",
     "DISCONTINUED": "Cet aimant a été retiré par AllDebrid (DISCONTINUED).",
+    "MAGNETS_REJECTED": "Les aimants de cette source ont été refusés pour ce passage.",
     "SOURCE_SEARCH_EXHAUSTED": (
         "Aucun lien trouvé depuis 7 jours : le téléchargement est passé en erreur. "
         "Utilisez « Réessayer ce lot » pour relancer."

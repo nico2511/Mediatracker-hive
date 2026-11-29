@@ -94,17 +94,32 @@ def test_maybe_persist_throttles_to_sixty_seconds(app, monkeypatch):
         db.close()
 
 
-def test_track_task_context_manager(app):
+def test_track_task_context_manager(app, monkeypatch):
     from mediatracker.db.models import Setting
 
+    stamps = iter([100.0, 100.4, 200.0, 200.6, 300.0, 300.9, 400.0, 401.0])
+
+    def _mono():
+        try:
+            return next(stamps)
+        except StopIteration:
+            return 500.0
+
+    monkeypatch.setattr("mediatracker.core.metrics.worker_counters.time.monotonic", _mono)
     db = app.state.session_factory()
     try:
         with track_task(TASK_CLASSIFY):
             pass
+        with track_task(TASK_CLASSIFY):
+            pass
         persist_worker_metrics(db, commit=True)
+        import json
+
         stored = db.get(Setting, "worker.runtime_metrics")
         assert stored is not None
-        assert TASK_CLASSIFY in stored.value
+        payload = json.loads(stored.value) if isinstance(stored.value, str) else stored.value
+        count = payload.get("tasks", {}).get(TASK_CLASSIFY, {}).get("count")
+        assert count == 1
     finally:
         db.close()
 

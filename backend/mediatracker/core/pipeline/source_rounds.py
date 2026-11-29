@@ -17,7 +17,7 @@ from mediatracker.core.pipeline.constants import (
 )
 from mediatracker.core.pipeline.download_pass_errors import _PASS_ATTR, _PassVerdict
 from mediatracker.core.pipeline.jobs import _aware, _fast_source_poll, _throttle_poll
-from mediatracker.db.models import Download, Media
+from mediatracker.db.models import Download, Media, MediaItem
 
 MAX_SOURCE_ROUND_TOURS = 4
 DAILY_SOURCE_ROUND_GAP = timedelta(hours=24)
@@ -39,7 +39,15 @@ def reset_source_rounds(row: Download) -> None:
 def is_poll_style_empty_pass(row: Download, code: str) -> bool:
     from mediatracker.core.source_poll import _failed_is_poll_requeue_eligible
 
-    if code in {"NO_LINK", "PROFILE", "POLL_PROFILE_MISSING"}:
+    if code in {
+        "NO_LINK",
+        "PROFILE",
+        "POLL_PROFILE_MISSING",
+        "MAGNETS_REJECTED",
+        "RATE_LIMIT",
+        "TRANSPORT",
+        "NO_SERVER",
+    }:
         return True
     if _failed_is_poll_requeue_eligible(row):
         return True
@@ -86,7 +94,11 @@ def schedule_after_empty_source_round(
     now: datetime,
     *,
     fast_wawacity_poll: bool,
+    debrid=None,
 ) -> None:
+    from mediatracker.core.magnet_wait import release_magnet_wait
+
+    release_magnet_wait(debrid, row, reason="tour de sources vide")
     if source_search_timed_out(row, now):
         from mediatracker.core.pipeline.jobs import _fail
 
@@ -130,6 +142,9 @@ def wake_pending_after_fresh_links(
         return
     if not row.source_rounds and (_aware(row.next_retry_at) is None or _aware(row.next_retry_at) <= now):
         return
+    from mediatracker.core.magnet_wait import release_magnet_wait
+
+    release_magnet_wait(None, row, reason="liens frais")
     reset_source_rounds(row)
     row.next_retry_at = now
     row.error_code = None
@@ -149,6 +164,15 @@ def force_source_search(
 
     if row.state not in DOWNLOAD_IN_PROGRESS_STATES:
         raise RuntimeError("NOT_FORCEABLE")
+    from mediatracker.core.magnet_wait import release_magnet_wait
+
+    release_magnet_wait(None, row, reason="recherche forcée")
+    item = db.get(MediaItem, row.media_item_id)
+    media = db.get(Media, item.media_id) if item is not None else None
+    if media is not None:
+        from mediatracker.core.profile_attempt_orchestration import reset_download_poll_to_anchor_after_repli
+
+        reset_download_poll_to_anchor_after_repli(db, media, settings, row)
     reset_source_rounds(row)
     row.state = "pending"
     row.error_code = REDISCOVER

@@ -65,6 +65,15 @@ from mediatracker.providers.base import AUTH_BLOCKED_MESSAGE, DebridError
 from mediatracker.providers.sources.manual import hoster_of
 
 _DEBRID_PRECHECK_SKIP_CODES = frozenset({"HOST_QUOTA", "LINK_HOST_UNAVAILABLE"})
+_HOST_QUOTA_CYCLE = frozenset(
+    {
+        "LINK_HOST_FULL",
+        "LINK_HOST_LIMIT_REACHED",
+        "LINK_TOO_MANY_DOWNLOADS",
+        "LINK_TEMPORARY_UNAVAILABLE",
+    }
+)
+_DEFER_FINAL_TRANSPORT = frozenset({"TRANSPORT", "NO_SERVER"})
 
 
 def _journal_source_attempt(
@@ -339,7 +348,10 @@ def _attempt_bypass_profile_links(
                 db, row, item, media, now, link, claimed, record_used=record_used
             )
             if isinstance(packaged, str):
+                from mediatracker.core.magnet_wait import release_magnet_wait
+
                 record_failed(db, row, media, item, reason=packaged, now=now, link=link)
+                release_magnet_wait(debrid, row, reason="LINK_NOT_VIDEO manuel")
                 _bury(db, row, link, "LINK_NOT_VIDEO", packaged)
                 continue
             if packaged is not None:
@@ -857,6 +869,30 @@ def _from_hosters(
                 if exc.code == "ALREADY_PRESENT":
                     _cancel_present(db, row, now)
                     return "waiting"
+                if exc.code in _HOST_QUOTA_CYCLE:
+                    _remember_skip(row, link.id)
+                    row.link_id = None
+                    record_download_pass_verdict(
+                        row,
+                        source_type,
+                        code=exc.code,
+                        message=french_error(exc.code, exc.message),
+                        issue="refused",
+                    )
+                    last_code = exc.code
+                    last_message = exc.message
+                    continue
+                if exc.code in _DEFER_FINAL_TRANSPORT and defer_final:
+                    _remember_skip(row, link.id)
+                    row.link_id = None
+                    record_download_pass_verdict(
+                        row,
+                        source_type,
+                        code=exc.code,
+                        message=french_error(exc.code, exc.message),
+                        issue="error",
+                    )
+                    return None
                 if exc.code == "PROFILE":
                     _remember_skip(row, link.id)
                     row.link_id = None
@@ -1002,8 +1038,12 @@ def _poll_magnet_claim(
     from mediatracker.metro.instrument import instrument_adb2_magnet_wait_touch
     from mediatracker.metro.record import safe_instrument
 
-    existing = row.debrid_magnet_id if is_magnet_wait(row) else None
-    prior_magnet = existing
+    wait_link = link
+    if wait_link is None and row.link_id:
+        wait_link = db.get(Link, row.link_id)
+    cand_keys = _magnet_keys(magnet, None)
+    existing = (row.debrid_magnet_id or "").strip() if is_magnet_wait(row) else None
+    prior_magnet = existing or None
     if existing and magnet_wait_expired(row, now, db, settings):
         _expire_magnet_wait(
             db,
@@ -1017,6 +1057,15 @@ def _poll_magnet_claim(
             next_step=expire_next_step,
         )
         return None
+    if is_magnet_wait(row):
+        if wait_link is not None:
+            wait_keys = _magnet_keys(wait_link.url, wait_link.external_id)
+            if cand_keys and wait_keys and not (wait_keys & cand_keys):
+                _commit(db)
+                return "waiting"
+        elif cand_keys:
+            _commit(db)
+            return "waiting"
     try:
         claimed = claim_cached_magnet(
             debrid,
@@ -1439,10 +1488,14 @@ def _from_episode_source(
 
             candidates = drop_hashes_seen_in_comet(candidates, _comet_info_hashes_on_item(db, item))
     except SourceFetchError as exc:
+        from mediatracker.core.source_fetch_cooldown import apply_fetch_error_cooldown
+
         logger.info("%s indisponible (%s).", label, exc.code)
         reason = (exc.message or exc.code or "").strip()
         issue = "skipped" if exc.code in {"RATE_LIMIT", "THROTTLED", "TOO_MANY_REQUESTS"} else "empty"
+        apply_fetch_error_cooldown(source_type, exc, now)
         _journal_source_attempt(db, row, media, item, source_type, issue=issue, reason=reason or None, now=now)
+        record_download_pass_verdict(row, source_type, code=exc.code, message=reason or exc.code, issue=issue)
         return None
     except Exception as exc:
         logger.exception("%s en erreur pendant links_for. job=%s", label, row.id)
@@ -1496,15 +1549,41 @@ def _from_episode_source(
             row.error_code = code
             row.error = message
         return None
+    from mediatracker.core.magnet_wait import is_magnet_wait
+
     attempted = 0
+    pass_magnet_codes: list[str] = []
+    prefiltered_rejected = set(rejected)
+    active_wait_link = db.get(Link, row.link_id) if row.link_id else None
     for candidate in candidates:
         if candidate.kind != "magnet":
             continue
         keys = _magnet_keys(candidate.url, getattr(candidate, "external_id", None))
         if keys & rejected:
             continue
+        if is_magnet_wait(row):
+            wait_keys = _magnet_keys(active_wait_link.url, active_wait_link.external_id) if active_wait_link else set()
+            if wait_keys and not (wait_keys & keys):
+                continue
+        reusing_wait = bool(
+            is_magnet_wait(row)
+            and active_wait_link is not None
+            and (_magnet_keys(active_wait_link.url, active_wait_link.external_id) & keys)
+        )
         if attempted >= COMET_PER_CYCLE:
             # More magnets remain. Stop this cycle so the tick is not a tight loop.
+            if defer_final:
+                _journal_source_attempt(
+                    db,
+                    row,
+                    media,
+                    item,
+                    source_type,
+                    issue="waiting",
+                    reason="limite d'aimants par cycle",
+                    now=now,
+                )
+                return None
             row.state = "pending"
             if _aware(row.next_retry_at) is None or _aware(row.next_retry_at) <= now:
                 row.next_retry_at = now + COMET_BACKOFFS[0]
@@ -1520,7 +1599,8 @@ def _from_episode_source(
                 _slot_label(item),
             )
             return "waiting"
-        attempted += 1
+        if not reusing_wait:
+            attempted += 1
         poll_link = _comet_magnet_link_if_matching(db, row, candidate)
 
         def _magnet_attempt_failed(
@@ -1569,6 +1649,18 @@ def _from_episode_source(
                     abandon_magnet_wait(debrid, row)
                     _commit(db)
                 elif exc.retryable:
+                    if defer_final:
+                        _journal_source_attempt(
+                            db,
+                            row,
+                            media,
+                            item,
+                            source_type,
+                            issue="waiting",
+                            reason="AllDebrid en attente (aimant)",
+                            now=now,
+                        )
+                        return None
                     from mediatracker.core.magnet_wait import schedule_magnet_poll_retry
 
                     row.state = "pending"
@@ -1582,6 +1674,7 @@ def _from_episode_source(
                 row.error = AUTH_BLOCKED_MESSAGE
                 return "paused"
             if exc.code in _PERMANENT_MAGNET:
+                pass_magnet_codes.append(exc.code)
                 _reject_source_magnet(db, row, item, candidate, exc.code, exc.message, now, source_type)
                 rejected |= keys
                 continue
@@ -1594,15 +1687,50 @@ def _from_episode_source(
                 _hash_label(keys),
             )
             if exc.retryable:
+                if defer_final:
+                    _journal_source_attempt(
+                        db,
+                        row,
+                        media,
+                        item,
+                        source_type,
+                        issue="error",
+                        reason=french_error(exc.code, exc.message),
+                        now=now,
+                    )
+                    return None
                 _schedule_retry(db, row, exc.code, french_error(exc.code, exc.message), now)
                 return "waiting"
+            pass_magnet_codes.append(exc.code)
             continue
         if claimed == "waiting":
-            _comet_magnet_link_for_candidate(db, row, item, candidate, now, source_type)
+            store_link = True
+            if is_magnet_wait(row) and active_wait_link is not None:
+                wait_keys = _magnet_keys(active_wait_link.url, active_wait_link.external_id)
+                if wait_keys and keys and not (wait_keys & keys):
+                    store_link = False
+            if store_link:
+                _comet_magnet_link_for_candidate(db, row, item, candidate, now, source_type)
+            _journal_source_attempt(
+                db,
+                row,
+                media,
+                item,
+                source_type,
+                issue="waiting",
+                reason="AllDebrid en attente (aimant)",
+                now=now,
+            )
             _commit(db)
+            if defer_final:
+                return None
             return "waiting"
         if claimed is None:
+            pass_magnet_codes.append("REJECTED")
             rejected |= keys
+            stored = poll_link or _comet_magnet_link_if_matching(db, row, candidate)
+            if stored is not None and stored.id is not None:
+                _remember_skip(row, stored.id)
             continue
         if host_down(row.error_code, row.error):
             row.error_code = None
@@ -1619,6 +1747,7 @@ def _from_episode_source(
             db, row, item, media, now, link, claimed, on_success=_comet_magnet_found
         )
         if isinstance(packaged, str):
+            pass_magnet_codes.append("LINK_NOT_VIDEO")
             _reject_source_magnet(db, row, item, candidate, "LINK_NOT_VIDEO", packaged, now, source_type)
             rejected |= keys
             continue
@@ -1694,6 +1823,26 @@ def _from_episode_source(
         return (link, direct_url, filename, size, hoster_url)
     if rejected:
         from mediatracker.core.magnet_wait import abandon_magnet_wait, clear_magnet_wait_flags, is_magnet_wait
+        from mediatracker.core.pipeline.jobs import _fail
+
+        magnet_candidates = [c for c in candidates if c.kind == "magnet"]
+        discontinued_pass = False
+        if pass_magnet_codes and all(code == "DISCONTINUED" for code in pass_magnet_codes):
+            discontinued_pass = True
+        elif not pass_magnet_codes and magnet_candidates and _stale_discontinued_only_pass(
+            db, item, magnet_candidates, prefiltered_rejected
+        ):
+            discontinued_pass = True
+
+        if discontinued_pass and not defer_final:
+            if is_magnet_wait(row):
+                abandon_magnet_wait(debrid, row)
+            clear_magnet_wait_flags(row)
+            message = row.error if row.error_code == "DISCONTINUED" else french_error("DISCONTINUED", None)
+            _fail(db, row, "DISCONTINUED", french_error("DISCONTINUED", message), now, debrid=debrid)
+            return "waiting"
+        if discontinued_pass and defer_final:
+            return None
 
         if is_magnet_wait(row):
             abandon_magnet_wait(debrid, row)
@@ -1701,9 +1850,13 @@ def _from_episode_source(
         row.debrid_magnet_id = None
         row.link_id = None
         row.next_retry_at = None
-        row.error_code = "DISCONTINUED"
-        row.error = french_error("DISCONTINUED", row.error)
+        message = "Aimants refusés pour cette source."
+        row.error_code = "MAGNETS_REJECTED"
+        row.error = french_error("MAGNETS_REJECTED", message)
         row.state = "pending"
+        record_download_pass_verdict(
+            row, source_type, code="MAGNETS_REJECTED", message=message, issue="refused"
+        )
     return None
 
 
@@ -1892,6 +2045,35 @@ def _magnet_stays_dead(last_error: str | None) -> bool:
 def _discontinued_strikes(db: Session, item: MediaItem) -> int:
     rows = db.scalars(select(Link).where(Link.media_item_id == item.id, Link.dead.is_(True))).all()
     return sum(1 for link in rows if "DISCONTINUED" in (link.last_error or ""))
+
+
+def _dead_discontinued_keys(db: Session, item: MediaItem) -> set[str]:
+    keys: set[str] = set()
+    rows = db.scalars(select(Link).where(Link.media_item_id == item.id, Link.dead.is_(True))).all()
+    for link in rows:
+        if "DISCONTINUED" not in (link.last_error or ""):
+            continue
+        keys |= _magnet_keys(link.url, link.external_id)
+    return keys
+
+
+def _stale_discontinued_only_pass(
+    db: Session,
+    item: MediaItem,
+    magnet_candidates: list,
+    prefiltered_rejected: set[str],
+) -> bool:
+    """No new upload this pass: every candidate was already dead DISCONTINUED in the DB."""
+    if not magnet_candidates:
+        return False
+    dead_disc = _dead_discontinued_keys(db, item)
+    for candidate in magnet_candidates:
+        keys = _magnet_keys(candidate.url, getattr(candidate, "external_id", None))
+        if not (keys & prefiltered_rejected):
+            return False
+        if not (keys & dead_disc):
+            return False
+    return True
 
 
 def _slot_label(item: MediaItem) -> str:

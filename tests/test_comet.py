@@ -634,6 +634,43 @@ def test_discontinued_magnet_is_not_uploaded_again(client, app, monkeypatch):
         db.close()
 
 
+def test_mixed_discontinued_and_other_magnet_rejection_stays_magnets_rejected(client, app, monkeypatch):
+    """Un seul DISCONTINUED + un autre rejet ne doit pas finir en échec DISCONTINUED terminal."""
+    login(client)
+    _enable_debrid(app)
+    bad = "a" * 40
+    ok = "b" * 40
+    _patch_candidates(monkeypatch, _candidates(bad, ok))
+    class _MixedDebrid(_DiscontinuedDebrid):
+        def upload_magnet(self, magnet: str) -> MagnetSnapshot:
+            if self.bad in magnet:
+                self.uploaded.append(magnet)
+                raise AllDebridError("DISCONTINUED", "This magnet is discontinued", retryable=False)
+            self.uploaded.append(magnet)
+            raise AllDebridError("MAGNET_FAILED", "Aimant refusé", retryable=False)
+
+    debrid = _MixedDebrid()
+    media = _series_demo(client, app, order="comet")
+    started = _redownload_episode(client, media["id"])
+    db = app.state.session_factory()
+    try:
+        tick(
+            db,
+            app.state.settings,
+            now=datetime(2026, 10, 12, tzinfo=timezone.utc),
+            debrid=debrid,
+            downloader=FakeDownloader(),
+        )
+        row = db.get(Download, started["download_id"])
+        assert row.state == "pending"
+        assert row.state != "failed"
+        assert row.error_code != "DISCONTINUED"
+        assert row.error_code in ("MAGNETS_REJECTED", "REDISCOVER")
+        assert len(debrid.uploaded) == 2
+    finally:
+        db.close()
+
+
 def test_discontinued_magnet_moves_on_to_the_next_candidate_and_source(client, app, monkeypatch):
     login(client)
     _enable_debrid(app)

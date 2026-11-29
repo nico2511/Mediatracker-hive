@@ -78,6 +78,7 @@ def activity_summary(db: Session, *, hours: float = 24.0) -> dict[str, Any]:
         r
         for r in rows
         if r.outcome == "blocked"
+        and r.finished_at is None
         and _aware(r.heartbeat_at or r.started_at) >= now - timedelta(minutes=5)
     ]
     active_blocks = []
@@ -135,7 +136,7 @@ def activity_summary(db: Session, *, hours: float = 24.0) -> dict[str, Any]:
         count = station_pass_counts.get(station_id, 0)
         last_row = next((r for r in rows if r.station == station_id), None)
         frozen = False
-        if last_row and last_row.outcome == "blocked":
+        if last_row and last_row.outcome == "blocked" and last_row.finished_at is None:
             hb = _aware(last_row.heartbeat_at or last_row.started_at)
             frozen = (now - hb).total_seconds() > FROZEN_SECONDS
         slow = False
