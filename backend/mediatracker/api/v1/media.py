@@ -80,6 +80,7 @@ class MediaPatch(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=300)
     year: int | None = None
     tmdb_id: int | None = None
+    tmdb_identify_status: str | None = Field(default=None, pattern="^(pending|ignored)$")
     tmdb_id_confirm: str | None = Field(default=None, pattern="^(keep_episodes|rebuild_episodes)$")
     overview: str | None = None
     poster_url: str | None = None
@@ -202,6 +203,7 @@ class MediaOut(BaseModel):
     last_repair_summary: str | None = None
     tmdb_identify_status: str | None = None
     tmdb_identify_candidates: list[dict] | None = None
+    tmdb_identify_brief: dict | None = None
     tmdb_refresh_warning: str | None = None
     tmdb_vote_average: float | None = None
     tmdb_vote_count: int | None = None
@@ -494,6 +496,20 @@ def _film_file_status(
     return aggregate_file_status(index.counts_for(episodes))
 
 
+def _tmdb_identify_brief(row: Media) -> dict | None:
+    if row.tmdb_id is not None:
+        return None
+    from mediatracker.core.tmdb.identify import classify_tmdb_identify, normalize_identify_status
+
+    status = normalize_identify_status(row.tmdb_identify_status)
+    return classify_tmdb_identify(
+        status=status,
+        record_title=row.title or "",
+        record_year=row.year,
+        candidates=row.tmdb_identify_candidates,
+    )
+
+
 def _to_media(
     row: Media,
     episodes: list[MediaItem],
@@ -606,6 +622,7 @@ def _to_media(
         last_repair_summary=row.last_repair_summary,
         tmdb_identify_status=row.tmdb_identify_status,
         tmdb_identify_candidates=row.tmdb_identify_candidates,
+        tmdb_identify_brief=_tmdb_identify_brief(row),
         tmdb_refresh_warning=getattr(row, "_tmdb_refresh_warning", None),
         tmdb_vote_average=exposed_tmdb_vote_average(row.tmdb_vote_average, row.tmdb_vote_count),
         tmdb_vote_count=row.tmdb_vote_count,
@@ -1037,7 +1054,19 @@ def list_media(
     if origin == "identification":
         stmt = stmt.where(Media.follow_origin == "identification")
     if identify_status:
-        stmt = stmt.where(Media.tmdb_identify_status == identify_status)
+        from mediatracker.core.tmdb.identify import normalize_identify_status
+
+        if normalize_identify_status(identify_status) == "pending":
+            stmt = stmt.where(
+                Media.tmdb_id.is_(None),
+                or_(
+                    Media.tmdb_identify_status == "pending",
+                    Media.tmdb_identify_status.is_(None),
+                    Media.tmdb_identify_status == "",
+                ),
+            )
+        else:
+            stmt = stmt.where(Media.tmdb_identify_status == identify_status)
     if cursor is not None:
         stmt = stmt.where(Media.id > _cursor(cursor))
     rows = list(db.scalars(stmt.order_by(Media.id).limit(limit + 1)).all())
@@ -1464,7 +1493,30 @@ def update_media(
     previous_year = row.year
     previous_quality_profile = row.quality_profile_id
     previous_fallback_chain = row.fallback_profile_ids
+    had_identify_status = row.tmdb_identify_status
+    had_identify_validation = (
+        had_identify_status in {"pending", "no_results", "no_token", "ignored"}
+        or had_identify_status in (None, "")
+    ) and previous_tmdb is None
+    validated_candidate_year: int | None = None
     data = body.model_dump(exclude_unset=True)
+    if (
+        had_identify_validation
+        and "tmdb_id" in data
+        and isinstance(data.get("tmdb_id"), int)
+    ):
+        want_id = data["tmdb_id"]
+        for cand in row.tmdb_identify_candidates or []:
+            if cand.get("tmdb_id") == want_id and cand.get("year") is not None:
+                validated_candidate_year = cand["year"]
+                break
+    if "tmdb_identify_status" in data:
+        target_status = data.pop("tmdb_identify_status")
+        if row.tmdb_id is not None:
+            raise Problem(422, "Requête invalide", "La fiche a déjà un identifiant TMDB.")
+        if target_status not in ("pending", "ignored"):
+            raise Problem(422, "Requête invalide", "Statut d'identification invalide.")
+        row.tmdb_identify_status = target_status
     if "tmdb_id" in data and data["tmdb_id"] is not None and data["tmdb_id"] != previous_tmdb:
         if not isinstance(data["tmdb_id"], int) or data["tmdb_id"] < 1:
             raise Problem(422, "Requête invalide", "Identifiant TMDB invalide.")
@@ -1472,7 +1524,19 @@ def update_media(
             select(Media).where(Media.tmdb_id == data["tmdb_id"], Media.type == row.type, Media.id != row.id)
         )
         if clash is not None:
-            raise Problem(409, "Conflit", "Une autre fiche porte déjà cet identifiant TMDB.")
+            year_bit = f" ({clash.year})" if clash.year is not None else ""
+            raise Problem(
+                409,
+                "Conflit",
+                "Une autre fiche porte déjà cet identifiant TMDB.",
+                extra={
+                    "existing_media_id": clash.id,
+                    "existing_media_title": clash.title,
+                    "existing_media_year": clash.year,
+                    "existing_media_label": f"{clash.title}{year_bit}",
+                    "tmdb_id_conflict": True,
+                },
+            )
     if "series_status" in data:
         _check_status(row.type, data["series_status"])
     if "new_episode_policy" in data and data["new_episode_policy"] is not None:
@@ -1625,6 +1689,24 @@ def update_media(
             previous_title=previous_title,
             previous_year=previous_year,
         )
+        if had_identify_validation and row.tmdb_id is not None:
+            from mediatracker.core.tmdb.identify import year_delta
+            from mediatracker.events import record_event
+
+            year_for_delta = row.year if tmdb_fetched else validated_candidate_year
+            validated_delta = year_delta(previous_year, year_for_delta) if year_for_delta is not None else None
+            event_payload: dict = {
+                "tmdb_id": row.tmdb_id,
+                "user_validated": True,
+            }
+            if validated_delta is not None:
+                event_payload["year_delta"] = validated_delta
+            record_event(
+                db,
+                "media.tmdb_identify_validated",
+                media_id=row.id,
+                payload=event_payload,
+            )
     row._tmdb_refresh_warning = tmdb_warning  # type: ignore[attr-defined]
     db.commit()
     db.refresh(row)
@@ -2265,6 +2347,15 @@ class JellyfinEpisodeDiag(BaseModel):
     reason: str
 
 
+class JellyfinSeriesCandidate(BaseModel):
+    id: str
+    name: str
+    year: int | None = None
+    original_title: str | None = None
+    episode_count: int = 0
+    year_within_one: bool = False
+
+
 class JellyfinDiagOut(BaseModel):
     configured: bool
     series_id: str | None = None
@@ -2276,6 +2367,13 @@ class JellyfinDiagOut(BaseModel):
     summary: str | None = None
     episodes: list[JellyfinEpisodeDiag] = []
     unmatched: list[JellyfinEpisodeDiag] = []
+    link_state: str = "unmatched"
+    sync_ok: bool = False
+    watched_count: int = 0
+    present_count: int = 0
+    unmatched_count: int = 0
+    candidate: JellyfinSeriesCandidate | None = None
+    sync_failed_since: str | None = None
 
 
 class JellyfinSeriesHit(BaseModel):
@@ -2435,6 +2533,35 @@ class RepairOut(BaseModel):
     attached: int = 0
 
 
+@router.post("/{media_id}/tmdb-identify-search", response_model=MediaOut)
+def tmdb_identify_search_one(
+    media_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    _principal=Depends(require_scope("write")),
+) -> MediaOut:
+    """Lance une recherche TMDB pour une fiche sans identifiant (sans association ±1)."""
+    del _principal
+    from mediatracker.core.seasons import refresh_media_tmdb_identify
+    from mediatracker.integrations.tmdb import TmdbError
+
+    row = _get_media(db, media_id)
+    if row.tmdb_id is not None:
+        raise Problem(422, "Requête invalide", "La fiche a déjà un identifiant TMDB.")
+    moment = datetime.now(timezone.utc)
+    try:
+        refresh_media_tmdb_identify(db, request.app.state.settings, row, now=moment)
+    except TmdbError as exc:
+        if exc.code == "RATE_LIMIT":
+            raise Problem(429, "Quota TMDB", "Limite de requêtes TMDB atteinte. Réessayez plus tard.") from exc
+        raise Problem(502, "TMDB indisponible", "La recherche TMDB a échoué.") from exc
+    db.commit()
+    db.refresh(row)
+    items = list(db.scalars(select(MediaItem).where(MediaItem.media_id == row.id)).all())
+    file_status_index = FileStatusIndex.load(db, items)
+    return _to_media(row, items, db, request.app.state.settings, file_status_index=file_status_index)
+
+
 @router.post("/{media_id}/repair", response_model=RepairOut)
 def repair_fiche(
     media_id: int,
@@ -2525,8 +2652,12 @@ def _jellyfin_diag(request: Request, db: Session, media: Media, *, apply: bool) 
         raw_items = client.user_items(resolved)
         series_index = client.series_index(resolved)
     except JellyfinError as exc:
+        from mediatracker.integrations.jellyfin_sync import jellyfin_sync_failed_since
+
         status = 422 if exc.code in {"USER_NOT_FOUND", "NO_USER"} else 502
-        raise Problem(status, "Jellyfin", exc.message) from exc
+        failed = jellyfin_sync_failed_since(db)
+        extra = {"sync_failed_since": failed.isoformat()} if failed is not None else None
+        raise Problem(status, "Jellyfin", exc.message, extra=extra) from exc
     finally:
         client.close()
     watches = [item for item in (from_api_item(row, series_index) for row in raw_items) if item is not None]
@@ -2560,6 +2691,7 @@ def _diag_out(report: dict) -> JellyfinDiagOut:
         count = len(report.get("series_ids") or [])
         if count > 1:
             detail = f"{detail} {count} séries retenues."
+    candidate = report.get("candidate")
     return JellyfinDiagOut(
         configured=True,
         series_id=report.get("series_id"),
@@ -2571,6 +2703,12 @@ def _diag_out(report: dict) -> JellyfinDiagOut:
         summary=report.get("summary"),
         episodes=[JellyfinEpisodeDiag(**row) for row in report.get("episodes") or []],
         unmatched=[JellyfinEpisodeDiag(**row) for row in report.get("unmatched") or []],
+        link_state=str(report.get("link_state") or "unmatched"),
+        sync_ok=bool(report.get("sync_ok")),
+        watched_count=int(report.get("watched_count") or 0),
+        present_count=int(report.get("present_count") or 0),
+        unmatched_count=int(report.get("unmatched_count") or 0),
+        candidate=JellyfinSeriesCandidate(**candidate) if isinstance(candidate, dict) else None,
     )
 
 
@@ -2596,8 +2734,12 @@ def search_jellyfin_series(
         resolved = resolve_configured_user(db, client, user_id)
         rows = client.search_series(resolved, q.strip())
     except JellyfinError as exc:
+        from mediatracker.integrations.jellyfin_sync import jellyfin_sync_failed_since
+
         status = 422 if exc.code in {"USER_NOT_FOUND", "NO_USER"} else 502
-        raise Problem(status, "Jellyfin", exc.message) from exc
+        failed = jellyfin_sync_failed_since(db)
+        extra = {"sync_failed_since": failed.isoformat()} if failed is not None else None
+        raise Problem(status, "Jellyfin", exc.message, extra=extra) from exc
     finally:
         client.close()
     items = []

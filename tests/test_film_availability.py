@@ -392,13 +392,19 @@ def test_to_watch_excludes_unfollowed_and_missing_files(client, app):
 
 
 def test_apply_film_from_tmdb_sets_next_air_date(client, monkeypatch):
+    class _FixedToday(date):
+        @classmethod
+        def today(cls):
+            return TODAY
+
+    monkeypatch.setattr("mediatracker.core.film_availability.date", _FixedToday)
     login(client)
     client.patch(
         "/api/v1/settings",
         json={"values": {"tmdb_read_token": "tmdb-test-token"}},
         headers=csrf(client),
     )
-    future_digital = _release_dates(("FR", 3, "2026-06-01"), ("FR", 4, "2026-12-01"))
+    future_digital = _release_dates(("FR", 3, "2026-06-01"), ("FR", 4, "2099-12-01"))
 
     class FakeTmdb:
         def __init__(self, token: str, **_kwargs) -> None:
@@ -440,7 +446,7 @@ def test_apply_film_from_tmdb_sets_next_air_date(client, monkeypatch):
     try:
         row = db.get(Media, body["id"])
         assert row is not None
-        assert row.next_air_date == date(2026, 12, 1)
+        assert row.next_air_date == date(2099, 12, 1)
     finally:
         db.close()
 

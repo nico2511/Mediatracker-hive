@@ -16,6 +16,10 @@
 - **Pousser un vu manuel** : optionnel, désactivé par défaut.
 - **Synchro « vu » (minutes)** : défaut 30 ; le **webhook** Jellyfin accélère la mise à jour si vous l’installez.
 
+Les épisodes Jellyfin **manquants** ou **virtuels** (fichier supprimé côté disque) ne sont plus pris en compte pour retirer un « vu » déjà enregistré dans MediaTracker. Un « non vu » réel côté Jellyfin (fichier présent) est journalisé comme d’habitude.
+
+Sur une **fiche série**, le volet Jellyfin indique si la série est **rapprochée** à Jellyfin (pastille « Synchronisé » seulement dans ce cas, pas dès qu’une synchro globale a eu lieu). Plusieurs entrées Jellyfin pour le même épisode MediaTracker sont agrégées : l’épisode est **vu** si au moins une entrée l’est ; rien n’est poussé vers Jellyfin sans l’option dédiée. Si la série n’est pas encore liée, une **proposition** (titre identique, année à ±1) s’affiche ; le lien n’est enregistré qu’après validation.
+
 Compose d’exemple avec Jellyfin : [`docker-compose.jellyfin.yml`](../docker-compose.jellyfin.yml) et [exemples](exemples/README.md).
 
 ## Webhook Jellyfin → MediaTracker

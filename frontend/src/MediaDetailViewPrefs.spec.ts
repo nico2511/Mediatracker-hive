@@ -7,11 +7,10 @@ import filmFixture from "./revue/v1_film_non_suivi.json";
 const apiMock = vi.hoisted(() => vi.fn());
 const fetchSettingsMock = vi.hoisted(() => vi.fn());
 
-vi.mock("./api", () => ({
-  api: apiMock,
-  ApiError: class ApiError extends Error {},
-  userFacingApiError: (_e: unknown, f: string) => f,
-}));
+vi.mock("./api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./api")>();
+  return { ...actual, api: (...args: unknown[]) => apiMock(...args) };
+});
 vi.mock("./settings", () => ({ fetchSettings: fetchSettingsMock }));
 vi.mock("./composables/useProgressStream", () => ({ useProgressStream: () => undefined }));
 vi.mock("./composables/useHive", () => ({

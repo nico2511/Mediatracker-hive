@@ -417,6 +417,14 @@ def _set_identify_backoff(db: Session, now: datetime) -> None:
         row.updated_at = now
 
 
+def _identify_retry_status_clause():
+    return or_(
+        Media.tmdb_identify_status == "pending",
+        Media.tmdb_identify_status.is_(None),
+        Media.tmdb_identify_status == "",
+    )
+
+
 def _pending_identify_batch(db: Session, now: datetime, *, batch_size: int) -> list[Media]:
     attempt_cutoff = now - _IDENTIFY_ATTEMPT_EVERY
     attempt_naive = attempt_cutoff.astimezone(timezone.utc).replace(tzinfo=None)
@@ -425,7 +433,7 @@ def _pending_identify_batch(db: Session, now: datetime, *, batch_size: int) -> l
         db.scalars(
             select(Media)
             .where(
-                Media.tmdb_identify_status == "pending",
+                _identify_retry_status_clause(),
                 Media.tmdb_id.is_(None),
                 or_(
                     Media.tmdb_identify_last_attempt_at.is_(None),
@@ -442,7 +450,7 @@ def _pending_identify_batch(db: Session, now: datetime, *, batch_size: int) -> l
             db.scalars(
                 select(Media)
                 .where(
-                    Media.tmdb_identify_status == "pending",
+                    _identify_retry_status_clause(),
                     Media.tmdb_id.is_(None),
                     or_(
                         Media.tmdb_identify_last_attempt_at.is_(None),
@@ -464,6 +472,80 @@ def _pending_identify_batch(db: Session, now: datetime, *, batch_size: int) -> l
     return due
 
 
+def _apply_identify_exact_hit(
+    db: Session,
+    row: Media,
+    client,
+    outcome,
+    moment: datetime,
+) -> bool:
+    from mediatracker.core.tmdb.apply import apply_tmdb, owner_for_tmdb
+    from mediatracker.integrations.tmdb import TmdbError
+
+    if outcome.hit is None:
+        return False
+    if owner_for_tmdb(db, outcome.hit.tmdb_id, row.type, exclude_media_id=row.id) is not None:
+        return False
+    try:
+        fetched = client.fetch(outcome.hit.tmdb_id, row.type)
+    except TmdbError as exc:
+        if exc.code == "RATE_LIMIT":
+            raise
+        return False
+    row.tmdb_id = outcome.hit.tmdb_id
+    apply_tmdb(db, row, fetched, imdb_id=fetched.imdb_id, moment=moment)
+    return True
+
+
+def refresh_media_tmdb_identify(
+    db: Session,
+    settings: Settings,
+    row: Media,
+    *,
+    now: datetime | None = None,
+    client=None,
+) -> str:
+    """Run TMDB identify for one fiche. Returns outcome label for logging/tests."""
+    from mediatracker.core.tmdb.identify import (
+        identify_search,
+        mark_identify_no_token,
+        store_identify_search_outcome,
+    )
+    from mediatracker.integrations.tmdb import TmdbError
+
+    if row.tmdb_id is not None:
+        return "skipped_has_tmdb"
+    if row.tmdb_identify_status == "ignored":
+        return "skipped_ignored"
+    moment = now or datetime.now(timezone.utc)
+    row.tmdb_identify_last_attempt_at = moment
+    title = (row.title or "").strip()
+    if not title:
+        return "skipped_no_title"
+    if client is None:
+        client = _open(db, settings)
+    if client is None:
+        mark_identify_no_token(row)
+        return "no_token"
+    try:
+        outcome = identify_search(client, title, row.year, row.type, with_glance=False)
+    except TmdbError as exc:
+        if exc.code == "RATE_LIMIT":
+            _set_identify_backoff(db, moment)
+            raise
+        return "search_error"
+    try:
+        if _apply_identify_exact_hit(db, row, client, outcome, moment):
+            return "exact_applied"
+    except TmdbError as exc:
+        if exc.code == "RATE_LIMIT":
+            _set_identify_backoff(db, moment)
+            raise
+        return "fetch_error"
+    store_identify_search_outcome(row, outcome)
+    return "stored"
+
+
 def maybe_retry_pending_identify(
     db: Session,
     settings: Settings,
@@ -483,40 +565,17 @@ def maybe_retry_pending_identify(
         client = _open(db, settings)
     if client is None:
         return 0
-    from mediatracker.core.tmdb.apply import apply_tmdb, owner_for_tmdb
-    from mediatracker.core.tmdb.identify import identify_search
     from mediatracker.integrations.tmdb import TmdbError
 
     resolved = 0
     for row in rows:
-        row.tmdb_identify_last_attempt_at = moment
-        title = (row.title or "").strip()
-        if not title:
-            continue
         try:
-            outcome = identify_search(client, title, row.year, row.type, with_glance=False)
-        except TmdbError as exc:
-            if exc.code == "RATE_LIMIT":
-                _set_identify_backoff(db, moment)
-                db.commit()
-                return resolved
-            continue
-        if outcome.hit is None:
-            continue
-        if owner_for_tmdb(db, outcome.hit.tmdb_id, row.type, exclude_media_id=row.id) is not None:
-            continue
-        try:
-            fetched = client.fetch(outcome.hit.tmdb_id, row.type)
-        except TmdbError as exc:
-            if exc.code == "RATE_LIMIT":
-                _set_identify_backoff(db, moment)
-                db.commit()
-                return resolved
-            continue
-        row.tmdb_id = outcome.hit.tmdb_id
-        imdb_id = fetched.imdb_id
-        apply_tmdb(db, row, fetched, imdb_id=imdb_id, moment=moment)
-        resolved += 1
+            label = refresh_media_tmdb_identify(db, settings, row, now=moment, client=client)
+        except TmdbError:
+            db.commit()
+            return resolved
+        if label == "exact_applied":
+            resolved += 1
     db.commit()
     return resolved
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 
 import HomeGridSection from "../components/HomeGridSection.vue";
 import HomePosterGrid from "../components/HomePosterGrid.vue";
@@ -9,6 +9,10 @@ import MediaQuickView from "../components/MediaQuickView.vue";
 import PosterCard from "../components/PosterCard.vue";
 import StatusIcon from "../components/StatusIcon.vue";
 import { api, userFacingApiError } from "../api";
+import { useConnectivity } from "../pwa/connectivity";
+import { useHiveEnabled } from "../composables/useHive";
+import type { HiveMediaSummary } from "../hive/hiveBadges";
+import { fetchHiveMediaSummaries } from "../media/hiveMediaSummaries";
 import type { HomePersonalDashboardSlice } from "../homeDashboardTypes";
 import type { HomeSectionKey } from "../homeFilters";
 import { mediaKind, tmdbPage } from "../labels";
@@ -59,7 +63,52 @@ const hiveFollowBusy = ref<Record<string, boolean>>({});
 const toSortBoard = ref<ToSortPayload | null>(null);
 const toSortError = ref("");
 const toSortLoading = ref(false);
+const { hiveEnabled } = useHiveEnabled();
+const { serverActionsDisabled } = useConnectivity();
+const hiveSummaries = ref<Record<number, HiveMediaSummary>>({});
+const hiveShareResult = ref<{ primary: string; secondary: string } | null>(null);
 let mediaQuery: MediaQueryList | null = null;
+
+const personalMediaIds = computed(() => {
+  const board = personalBoard.value;
+  if (!board) {
+    return [];
+  }
+  const ids = new Set<number>();
+  for (const row of board.progress ?? []) {
+    ids.add(row.media_id);
+  }
+  for (const row of board.upcoming_week ?? []) {
+    ids.add(row.media_id);
+  }
+  for (const row of board.recent_downloads ?? []) {
+    ids.add(row.media_id);
+  }
+  for (const row of board.to_watch_groups ?? []) {
+    ids.add(row.media_id);
+  }
+  return [...ids];
+});
+
+async function refreshHiveSummaries() {
+  if (!hiveEnabled.value || !personalMediaIds.value.length) {
+    hiveSummaries.value = {};
+    return;
+  }
+  try {
+    hiveSummaries.value = await fetchHiveMediaSummaries(api, personalMediaIds.value);
+  } catch {
+    /* les pastilles restent absentes */
+  }
+}
+
+function onHiveShareResult(payload: { primary: string; secondary: string }) {
+  hiveShareResult.value = payload;
+}
+
+watch([personalMediaIds, hiveEnabled], () => {
+  void refreshHiveSummaries();
+});
 
 function syncWide() {
   wide.value = mediaQuery ? mediaQuery.matches : window.innerWidth >= 720;
@@ -215,6 +264,23 @@ onUnmounted(() => {
     <p v-if="error" class="error">{{ error }}</p>
     <p v-if="loading" class="hint">Chargement…</p>
 
+  <div v-if="hiveShareResult" class="media-library-share-result panel" role="status">
+    <div class="media-library-share-result-body">
+      <p class="media-library-share-result-primary">{{ hiveShareResult.primary }}</p>
+      <p v-if="hiveShareResult.secondary" class="hint">{{ hiveShareResult.secondary }}</p>
+    </div>
+    <button type="button" class="media-library-share-result-close" aria-label="Fermer" @click="hiveShareResult = null">
+      ×
+    </button>
+  </div>
+
+    <HomeToSortBlock
+      :board="toSortBoard"
+      :error="toSortError"
+      :loading="toSortLoading"
+      @changed="loadToSort"
+    />
+
     <HomePersonalBlocks
       v-if="personalBoard"
       :board="personalBoard"
@@ -225,9 +291,14 @@ onUnmounted(() => {
       show-download-progress
       to-watch-empty-link="none"
       :progress-sort="progressSort"
+      :hive-enabled="hiveEnabled"
+      :hive-summaries="hiveSummaries"
+      :server-actions-disabled="serverActionsDisabled"
       @update:progress-sort="progressSort = $event"
       @toggle="togglePersonalSection"
       @open-quick="showQuick($event)"
+      @hive-share-result="onHiveShareResult"
+      @hive-changed="refreshHiveSummaries"
     />
 
     <template v-if="board">
@@ -496,14 +567,17 @@ onUnmounted(() => {
       </HomeGridSection>
     </template>
 
-    <HomeToSortBlock
-      :board="toSortBoard"
-      :error="toSortError"
-      :loading="toSortLoading"
-      @changed="loadToSort"
+    <MediaQuickView
+      :target="quick"
+      :follow="quickFollow"
+      :hive-enabled="hiveEnabled"
+      :hive-summary="quick?.mediaId ? hiveSummaries[quick.mediaId] : undefined"
+      :server-actions-disabled="serverActionsDisabled"
+      @close="quick = null"
+      @changed="load"
+      @hive-share-result="onHiveShareResult"
+      @hive-changed="refreshHiveSummaries"
     />
-
-    <MediaQuickView :target="quick" :follow="quickFollow" @close="quick = null" @changed="load" />
   </section>
 </template>
 
@@ -522,5 +596,26 @@ onUnmounted(() => {
   font-weight: 600;
   text-decoration: none;
   white-space: nowrap;
+}
+
+.media-library-share-result {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0.5rem 0 1rem;
+}
+
+.media-library-share-result-primary {
+  margin: 0;
+  font-weight: 600;
+}
+
+.media-library-share-result-close {
+  border: 0;
+  background: transparent;
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
 }
 </style>

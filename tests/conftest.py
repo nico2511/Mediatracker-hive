@@ -283,3 +283,10 @@ def csrf(client) -> dict[str, str]:
     token = client.cookies.get("mt_csrf")
     assert token
     return {"X-CSRF-Token": token}
+
+
+def pytest_configure(config) -> None:
+    del config
+    from tests.fastapi_otel_testclient_compat import patch_fastapi_otel_log_compat
+
+    patch_fastapi_otel_log_compat()

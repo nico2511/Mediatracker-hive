@@ -39,9 +39,7 @@ const emit = defineEmits<{
 const busy = ref<Record<string, boolean>>({});
 const localError = ref("");
 
-const visible = computed(
-  () => !!props.error || !!localError.value || (props.board !== null && props.board.total > 0),
-);
+const visible = computed(() => !!props.error || !!localError.value || props.board !== null);
 
 const displayError = computed(() => props.error || localError.value);
 
@@ -144,6 +142,7 @@ async function secondaryAction(item: ToSortItem) {
       >
     </header>
     <p v-if="displayError" class="error">{{ displayError }}</p>
+    <p v-else-if="board && board.total === 0 && !loading" class="hint home-to-sort-empty">Rien à trier</p>
     <div v-if="board && board.total > 0">
       <template v-for="group in board.groups" :key="group.kind">
         <h3 class="home-to-sort-group">{{ group.title }}</h3>
@@ -321,6 +320,10 @@ async function secondaryAction(item: ToSortItem) {
 .home-to-sort-footer {
   margin-top: 1rem;
   font-size: 0.82rem;
+}
+
+.home-to-sort-empty {
+  margin: 0;
 }
 
 @media (min-width: 720px) {

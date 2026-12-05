@@ -24,6 +24,7 @@ export async function fetchHiveMediaSummaries(
       transfer_active: row.transfer_active,
       preparing: row.preparing,
       pull_only: row.pull_only,
+      has_file: row.has_file,
     };
   }
   return next;

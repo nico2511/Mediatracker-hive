@@ -7,10 +7,14 @@ const fetchAllMediaMock = vi.hoisted(() => vi.fn());
 const saveSnapshot = vi.hoisted(() => vi.fn());
 const snapshotRows = vi.hoisted(() => [] as { id: number; type: string; title: string; year: number; poster_url: null; on_hold: boolean; followed: boolean; poll: { allowed: boolean; reason: string } }[]);
 
-vi.mock("../api", () => ({
-  api: (...args: unknown[]) => apiMock(...args),
-  userFacingApiError: (_err: unknown, fallback: string) => fallback,
-}));
+vi.mock("../api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api")>();
+  return {
+    ...actual,
+    api: (...args: unknown[]) => apiMock(...args),
+    userFacingApiError: (_err: unknown, fallback: string) => fallback,
+  };
+});
 
 vi.mock("../pwa/connectivity", () => ({
   useConnectivity: () => ({
@@ -97,6 +101,15 @@ vi.mock("../components/MediaQuickView.vue", () => ({
 
 vi.mock("../components/StatusIcon.vue", () => ({
   default: { template: "<span />" },
+}));
+
+vi.mock("../components/TmdbIdentifyPanel.vue", () => ({
+  default: {
+    props: ["items", "ownerByTmdbId"],
+    emits: ["reload"],
+    template:
+      '<button data-testid="tmdb-identify-reload" type="button" @click="$emit(\'reload\')">emit-reload</button>',
+  },
 }));
 
 import DeleteFicheDialog from "../components/DeleteFicheDialog.vue";
@@ -361,5 +374,38 @@ describe("MediaListView bulk selection", () => {
     expect(wrapper.text()).toContain("2 ignorées en mode tirage");
     expect(wrapper.text()).toContain("cette instance ne publie pas vers Hive");
     expect(wrapper.text()).not.toContain("en échec");
+  });
+});
+
+describe("MediaListView identification TMDB", () => {
+  it("recharge la liste quand le panneau émet reload", async () => {
+    const identifyRows = [
+      {
+        id: 50,
+        type: "film",
+        title: "Sans TMDB",
+        year: 2024,
+        poster_url: null,
+        on_hold: false,
+        followed: false,
+        tmdb_identify_status: "pending",
+        poll: { allowed: false, reason: "" },
+      },
+    ];
+    fetchAllMediaMock.mockImplementation(
+      async (_api: unknown, _abort: () => boolean, onPartial: (rows: unknown[]) => void) => {
+        const rows = [...identifyRows];
+        onPartial(rows);
+        return rows;
+      },
+    );
+    routeQuery.value = { origine: "tmdb_pending" };
+    const wrapper = mount(MediaListView);
+    await flushPromises();
+    const callsBefore = fetchAllMediaMock.mock.calls.length;
+    expect(wrapper.find('[data-testid="tmdb-identify-reload"]').exists()).toBe(true);
+    await wrapper.get('[data-testid="tmdb-identify-reload"]').trigger("click");
+    await flushPromises();
+    expect(fetchAllMediaMock.mock.calls.length).toBe(callsBefore + 1);
   });
 });

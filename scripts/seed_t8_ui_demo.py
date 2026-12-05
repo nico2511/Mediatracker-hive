@@ -14,8 +14,12 @@ root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "backend"))
 sys.path.insert(0, str(root))
 
+from tests.fastapi_otel_testclient_compat import patch_fastapi_otel_log_compat  # noqa: E402
+
+patch_fastapi_otel_log_compat()
+
 from fastapi.testclient import TestClient  # noqa: E402
-from tests.conftest import csrf, login  # noqa: E402
+from tests.conftest import TEST_ADMIN_PASSWORD, csrf, login  # noqa: E402
 from tests.test_hive_t6 import NOW, _ingest, _ruche  # noqa: E402
 
 from mediatracker.api.app import create_app  # noqa: E402
@@ -102,7 +106,7 @@ def main() -> None:
     settings = Settings(
         secret_key="t8-demo-secret-key-012345678901",
         admin_username="admin",
-        admin_password="test-admin-password",
+        admin_password=TEST_ADMIN_PASSWORD,
         database_url=f"sqlite:///{OUT / 'app.db'}",
         data_dir=OUT / "data",
         config_dir=OUT / "config",

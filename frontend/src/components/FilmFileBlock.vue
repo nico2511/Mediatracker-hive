@@ -242,6 +242,7 @@ function toggleKeep() {
           :media-item-id="item.id"
           :media-id="mediaId"
           :hive-enabled="Boolean(hiveEnabled)"
+          file-scope="film"
           :versions-to="`/medias/${mediaId}?reglages=ouverts`"
           @changed="emit('hiveShareChanged')"
         />

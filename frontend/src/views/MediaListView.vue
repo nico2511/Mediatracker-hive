@@ -18,7 +18,13 @@ import { formatParis } from "../time";
 import { mediaKind } from "../labels";
 import { mediaBadge, mediaOnDisk, mediaWaiting } from "../mediaDisplay";
 import { useHiveEnabled } from "../composables/useHive";
+import {
+  formatHiveBulkShareResult,
+  type HiveBulkSharingOut,
+} from "../hive/formatHiveBulkShareResult";
 import { hiveBadgesFromMediaSummary, type HiveMediaSummary } from "../hive/hiveBadges";
+import HiveCardShareMenuButton from "../components/HiveCardShareMenuButton.vue";
+import TmdbIdentifyPanel from "../components/TmdbIdentifyPanel.vue";
 import { hiveMediaSummaryLimit } from "../clientConstants";
 import { fetchHiveMediaSummaries, releaseLoadingThenRefreshHive } from "../media/hiveMediaSummaries";
 import { tmdbBackdropSrc, tmdbPosterSrc } from "../tmdbImages";
@@ -56,6 +62,7 @@ interface MediaRow {
   poll: { allowed: boolean; reason: string };
   cleanup_reason?: string | null;
   tmdb_identify_status?: string | null;
+  tmdb_identify_brief?: import("../tmdbIdentify/types").TmdbIdentifyBrief | null;
   tmdb_vote_average?: number | null;
   hidden_at?: string | null;
 }
@@ -99,7 +106,7 @@ const ORIGIN_FILTER_HELP = {
   user: "Fiches ajoutées manuellement (follow_origin « user »).",
   jellyfin_import: "Fiches issues de l'import historique Jellyfin.",
   identification: "Fiches créées par l'identification des dossiers bibliothèque.",
-  tmdb_pending: "Fiches en attente d'identification TMDB.",
+  tmdb_pending: "Fiches Jellyfin sans identifiant TMDB (à valider manuellement).",
 };
 type FollowFilter = "all" | "followed" | "unfollowed";
 type WatchFilter = "all" | "watched" | "in_progress" | "unwatched";
@@ -140,14 +147,6 @@ const hiveShareConfirmOpen = ref(false);
 const hiveShareBusy = ref(false);
 const hiveShareResult = ref<{ primary: string; secondary: string } | null>(null);
 
-interface HiveBulkSharingOut {
-  exclude_all: boolean;
-  acted_count: number;
-  ignored_no_file_count: number;
-  ignored_pull_only_count: number;
-  failed_count: number;
-  results: { media_id: number; status: string; message?: string | null }[];
-}
 let reloadGeneration = 0;
 let hiveSummaryGeneration = 0;
 let hiveSummaryInFlight: Promise<void> | null = null;
@@ -201,10 +200,30 @@ function matchesOriginFilter(item: MediaRow): boolean {
     return true;
   }
   if (mode === "tmdb_pending") {
-    return item.tmdb_identify_status === "pending";
+    if (item.tmdb_id) {
+      return false;
+    }
+    const status = item.tmdb_identify_status;
+    if (status == null || status === "") {
+      return true;
+    }
+    return status === "pending" || status === "no_results" || status === "no_token" || status === "ignored";
   }
   return itemOrigin(item) === mode;
 }
+
+const tmdbIdentifyMode = computed(() => originFilter.value === "tmdb_pending");
+
+const tmdbOwnerByTmdbId = computed(() => {
+  const map: Record<string, string> = {};
+  for (const row of items.value) {
+    if (row.tmdb_id) {
+      const year = row.year != null ? ` (${row.year})` : "";
+      map[`${row.type}:${row.tmdb_id}`] = `${row.title}${year}`;
+    }
+  }
+  return map;
+});
 
 const visible = computed(() => {
   const needle = query.value.trim().toLocaleLowerCase("fr");
@@ -691,35 +710,8 @@ const selectedFicheLinesForHiveShare = computed(() => {
     .map((row) => (row.year ? `${row.title} (${row.year})` : row.title));
 });
 
-function formatHiveBulkShareResult(body: HiveBulkSharingOut): { primary: string; secondary: string } {
-  const sharing = !body.exclude_all;
-  const parts: string[] = [];
-  if (body.acted_count > 0) {
-    const label = sharing
-      ? `${body.acted_count} élément${body.acted_count > 1 ? "s" : ""} partagé${body.acted_count > 1 ? "s" : ""}`
-      : `${body.acted_count} élément${body.acted_count > 1 ? "s" : ""} ne ${body.acted_count > 1 ? "sont" : "est"} plus partagé${body.acted_count > 1 ? "s" : ""}`;
-    parts.push(label);
-  }
-  if (body.ignored_no_file_count > 0) {
-    parts.push(
-      `${body.ignored_no_file_count} sans fichier ignoré${body.ignored_no_file_count > 1 ? "s" : ""}`,
-    );
-  }
-  const pullOnly = body.ignored_pull_only_count ?? 0;
-  if (pullOnly > 0) {
-    parts.push(`${pullOnly} ignorée${pullOnly > 1 ? "s" : ""} en mode tirage`);
-  }
-  if (body.failed_count > 0) {
-    parts.push(`${body.failed_count} en échec`);
-  }
-  const primary = parts.length ? `${parts.join(", ")}.` : "Aucune fiche modifiée.";
-  let secondary = "";
-  if (sharing && body.acted_count > 0) {
-    secondary = "Pour les séries, seuls les épisodes présents sur disque ont été partagés.";
-  } else if (pullOnly > 0 && body.acted_count === 0) {
-    secondary = "Mode tirage : cette instance ne publie pas vers Hive.";
-  }
-  return { primary, secondary };
+function onCardHiveShareResult(payload: { primary: string; secondary: string }) {
+  hiveShareResult.value = payload;
 }
 
 function dismissHiveShareResult() {
@@ -1193,8 +1185,15 @@ onMounted(async () => {
       Aucun suivi. <router-link to="/suivre">Suivre un titre</router-link>.
     </p>
 
+    <TmdbIdentifyPanel
+      v-if="tmdbIdentifyMode && visible.length"
+      :items="visible"
+      :owner-by-tmdb-id="tmdbOwnerByTmdbId"
+      @reload="void reload()"
+    />
+
     <MediaLibraryBulkSelectionBar
-      v-if="selecting && visible.length"
+      v-if="selecting && visible.length && !tmdbIdentifyMode"
       variant="top"
       :selected-count="selectedCount"
       :visible-count="visible.length"
@@ -1210,7 +1209,7 @@ onMounted(async () => {
     />
 
     <div
-      v-if="visible.length"
+      v-if="visible.length && !tmdbIdentifyMode"
       class="poster-grid pc-grid media-library-grid"
       :class="{ 'pc-grid--dense': density === 'dense', 'media-library-grid--selecting': selecting }"
     >
@@ -1272,6 +1271,18 @@ onMounted(async () => {
           </button>
         </template>
         <template #actions>
+          <HiveCardShareMenuButton
+            v-if="hiveEnabled && !selecting"
+            :media-id="item.id"
+            :media-title="item.title"
+            :media-type="item.type"
+            :hive-enabled="hiveEnabled"
+            :hive-summary="hiveSummaries[item.id]"
+            :has-local-file="mediaOnDisk(item)"
+            :server-actions-disabled="serverActionsDisabled"
+            @result="onCardHiveShareResult"
+            @changed="scheduleHiveSummaryRefresh"
+          />
           <p class="card-actions">
             <a
               v-if="item.jellyfin_web_url"
@@ -1326,7 +1337,16 @@ onMounted(async () => {
       @confirm="deleteSelectedFiches"
     />
 
-    <MediaQuickView :target="quick" @close="quick = null" @changed="onQuickViewChanged" />
+    <MediaQuickView
+      :target="quick"
+      :hive-enabled="hiveEnabled"
+      :hive-summary="quick?.mediaId ? hiveSummaries[quick.mediaId] : undefined"
+      :server-actions-disabled="serverActionsDisabled"
+      @close="quick = null"
+      @changed="onQuickViewChanged"
+      @hive-share-result="onCardHiveShareResult"
+      @hive-changed="scheduleHiveSummaryRefresh"
+    />
   </section>
 </template>
 

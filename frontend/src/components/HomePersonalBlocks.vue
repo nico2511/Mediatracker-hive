@@ -4,8 +4,11 @@ import { computed } from "vue";
 import HomeGridSection from "./HomeGridSection.vue";
 import HomePosterGrid from "./HomePosterGrid.vue";
 import HomeTechnicalFooter from "./HomeTechnicalFooter.vue";
+import HiveCardShareMenuButton from "./HiveCardShareMenuButton.vue";
+import HiveSharedOnlyBadge from "./HiveSharedOnlyBadge.vue";
 import PosterCard from "./PosterCard.vue";
 import StatusIcon from "./StatusIcon.vue";
+import type { HiveMediaSummary } from "../hive/hiveBadges";
 import { progressPercent, recentDownloadMeta, upcomingEpisodeMeta } from "../homeDashboardFormat";
 import type { HomePersonalSectionKey, HomePersonalDashboardSlice } from "../homeDashboardTypes";
 import { HOME_MOBILE_POSTER_CAP } from "../homeSectionLimits";
@@ -27,6 +30,9 @@ const props = withDefaults(
     showDownloadProgress?: boolean;
     progressSort?: "name" | "watched";
     toWatchEmptyLink?: "home" | "none";
+    hiveEnabled?: boolean;
+    hiveSummaries?: Record<number, HiveMediaSummary>;
+    serverActionsDisabled?: boolean;
   }>(),
   {
     activeFilters: () => [],
@@ -35,6 +41,9 @@ const props = withDefaults(
     showDownloadProgress: false,
     progressSort: "name",
     toWatchEmptyLink: "home",
+    hiveEnabled: false,
+    hiveSummaries: () => ({}),
+    serverActionsDisabled: false,
   },
 );
 
@@ -42,7 +51,13 @@ const emit = defineEmits<{
   toggle: [key: HomeSectionKey];
   openQuick: [target: QuickTarget];
   "update:progressSort": [value: "name" | "watched"];
+  hiveShareResult: [payload: { primary: string; secondary: string }];
+  hiveChanged: [];
 }>();
+
+function hiveSummary(mediaId: number): HiveMediaSummary | undefined {
+  return props.hiveSummaries?.[mediaId];
+}
 
 const todayKey = computed(() => parisDayKey(new Date().toISOString()));
 const yesterdayKey = computed(() => {
@@ -183,6 +198,7 @@ function wantsSection(personal: HomePersonalSectionKey): boolean {
           >
             <template #meta>
               <strong>{{ row.media_title }}</strong>
+              <HiveSharedOnlyBadge :summary="hiveSummary(row.media_id)" />
               <span class="hint icon-line">
                 <StatusIcon name="watched" :label="`${row.watched} vu${row.watched > 1 ? 's' : ''}`" />
                 {{ row.watched }}/{{ row.total }}
@@ -190,6 +206,19 @@ function wantsSection(personal: HomePersonalSectionKey): boolean {
               <span class="track" aria-hidden="true">
                 <span class="fill" :style="{ width: `${progressPercent(row.watched, row.total)}%` }"></span>
               </span>
+            </template>
+            <template #actions>
+              <HiveCardShareMenuButton
+                v-if="hiveEnabled"
+                :media-id="row.media_id"
+                :media-title="row.media_title"
+                :media-type="row.media_type || 'series'"
+                :hive-enabled="hiveEnabled"
+                :hive-summary="hiveSummary(row.media_id)"
+                :server-actions-disabled="serverActionsDisabled"
+                @result="emit('hiveShareResult', $event)"
+                @changed="emit('hiveChanged')"
+              />
             </template>
           </PosterCard>
         </HomePosterGrid>
@@ -224,7 +253,21 @@ function wantsSection(personal: HomePersonalSectionKey): boolean {
           >
             <template #meta>
               <strong>{{ card.media_title }}</strong>
+              <HiveSharedOnlyBadge :summary="hiveSummary(card.media_id)" />
               <span class="hint">{{ upcomingEpisodeMeta(card, todayKey, yesterdayKey) }}</span>
+            </template>
+            <template #actions>
+              <HiveCardShareMenuButton
+                v-if="hiveEnabled"
+                :media-id="card.media_id"
+                :media-title="card.media_title"
+                :media-type="card.media_type || 'series'"
+                :hive-enabled="hiveEnabled"
+                :hive-summary="hiveSummary(card.media_id)"
+                :server-actions-disabled="serverActionsDisabled"
+                @result="emit('hiveShareResult', $event)"
+                @changed="emit('hiveChanged')"
+              />
             </template>
           </PosterCard>
         </HomePosterGrid>
@@ -261,7 +304,21 @@ function wantsSection(personal: HomePersonalSectionKey): boolean {
           >
             <template #meta>
               <strong>{{ card.media_title }}</strong>
+              <HiveSharedOnlyBadge :summary="hiveSummary(card.media_id)" />
               <span class="hint home-card-meta">{{ recentDownloadMeta(card, todayKey, yesterdayKey) }}</span>
+            </template>
+            <template #actions>
+              <HiveCardShareMenuButton
+                v-if="hiveEnabled"
+                :media-id="card.media_id"
+                :media-title="card.media_title"
+                :media-type="card.media_type || 'series'"
+                :hive-enabled="hiveEnabled"
+                :hive-summary="hiveSummary(card.media_id)"
+                :server-actions-disabled="serverActionsDisabled"
+                @result="emit('hiveShareResult', $event)"
+                @changed="emit('hiveChanged')"
+              />
             </template>
           </PosterCard>
         </HomePosterGrid>
@@ -307,7 +364,21 @@ function wantsSection(personal: HomePersonalSectionKey): boolean {
             </template>
             <template #meta>
               <strong>{{ group.media_title }}</strong>
+              <HiveSharedOnlyBadge :summary="hiveSummary(group.media_id)" />
               <span class="hint">{{ group.label }}</span>
+            </template>
+            <template #actions>
+              <HiveCardShareMenuButton
+                v-if="hiveEnabled"
+                :media-id="group.media_id"
+                :media-title="group.media_title"
+                :media-type="group.media_type"
+                :hive-enabled="hiveEnabled"
+                :hive-summary="hiveSummary(group.media_id)"
+                :server-actions-disabled="serverActionsDisabled"
+                @result="emit('hiveShareResult', $event)"
+                @changed="emit('hiveChanged')"
+              />
             </template>
           </PosterCard>
         </HomePosterGrid>

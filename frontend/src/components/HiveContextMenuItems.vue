@@ -2,16 +2,52 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 
+import ActionMenuRichEntry from "./ActionMenuRichEntry.vue";
 import { api, userFacingApiError } from "../api";
 import type { HiveShareUiState } from "../hive/hiveBadges";
 import { hiveRucheLabel, type HiveRucheListRow } from "../hive/hiveRucheLabel";
 
-const props = defineProps<{
-  mediaItemId: number;
-  mediaId?: number | null;
-  hiveEnabled: boolean;
-  versionsTo?: string | null;
-}>();
+const props = withDefaults(
+  defineProps<{
+    mediaItemId: number;
+    mediaId?: number | null;
+    hiveEnabled: boolean;
+    versionsTo?: string | null;
+    /** Portée du fichier pour les libellés d’aide (film, épisode ou neutre). */
+    fileScope?: "file" | "film" | "episode";
+  }>(),
+  { fileScope: "file" },
+);
+
+const shareHelp = computed(() => {
+  if (props.fileScope === "episode") {
+    return "Propose le fichier de cet épisode sur Hive.";
+  }
+  if (props.fileScope === "film") {
+    return "Propose le fichier de ce film sur Hive.";
+  }
+  return "Propose ce fichier sur Hive.";
+});
+
+const keepHelpOn = computed(() => {
+  if (props.fileScope === "episode") {
+    return "L\u2019épisode reste hors du nettoyage automatique.";
+  }
+  if (props.fileScope === "film") {
+    return "Le film reste hors du nettoyage automatique.";
+  }
+  return "Reste hors du nettoyage automatique.";
+});
+
+const keepHelpOff = computed(() => {
+  if (props.fileScope === "episode") {
+    return "L\u2019épisode redevient éligible au nettoyage.";
+  }
+  if (props.fileScope === "film") {
+    return "Le film redevient éligible au nettoyage.";
+  }
+  return "Redevient éligible au nettoyage automatique.";
+});
 
 const emit = defineEmits<{ changed: [] }>();
 
@@ -119,17 +155,45 @@ function openVersions() {
 
 <template>
   <template v-if="hiveEnabled && state">
-    <button v-if="canShare && (state.exclude_all || !state.shared)" type="button" role="menuitem" @click="shareAll">
-      Partager
-    </button>
-    <button v-if="canShare && state.shared && !state.exclude_all" type="button" role="menuitem" @click="unshareAll">
-      Ne plus partager
-    </button>
-    <button v-if="canShare" type="button" role="menuitem" @click.stop="openRuchePicker">Choisir les ruches…</button>
-    <button type="button" role="menuitem" @click="toggleKeep">
-      {{ state.keep ? "Ne plus garder" : "Garder" }}
-    </button>
-    <button type="button" role="menuitem" @click="openVersions">Versions</button>
+    <ActionMenuRichEntry
+      v-if="canShare && (state.exclude_all || !state.shared)"
+      icon="link"
+      icon-label="Partager"
+      title="Partager"
+      :description="shareHelp"
+      @click="shareAll"
+    />
+    <ActionMenuRichEntry
+      v-if="canShare && state.shared && !state.exclude_all"
+      icon="hide"
+      icon-label="Ne plus partager"
+      title="Ne plus partager"
+      description="Retire l'annonce de partage sur cette instance."
+      danger
+      @click="unshareAll"
+    />
+    <ActionMenuRichEntry
+      v-if="canShare"
+      icon="gear"
+      icon-label="Choisir les ruches"
+      title="Choisir les ruches…"
+      description="Limite le partage à certaines ruches."
+      @click.stop="openRuchePicker"
+    />
+    <ActionMenuRichEntry
+      icon="followed"
+      :icon-label="state.keep ? 'Ne plus garder' : 'Garder'"
+      :title="state.keep ? 'Ne plus garder' : 'Garder'"
+      :description="state.keep ? keepHelpOff : keepHelpOn"
+      @click="toggleKeep"
+    />
+    <ActionMenuRichEntry
+      icon="file"
+      icon-label="Versions"
+      title="Versions"
+      description="Ouvre les réglages des profils et fichiers."
+      @click="openVersions"
+    />
     <p v-if="error" class="hint" role="alert">{{ error }}</p>
   </template>
 

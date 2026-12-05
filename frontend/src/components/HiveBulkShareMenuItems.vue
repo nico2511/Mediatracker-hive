@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 
+import ActionMenuRichEntry from "./ActionMenuRichEntry.vue";
 import { api, userFacingApiError } from "../api";
 import type { SharingScope } from "../hive/hiveEmpreintes";
 
@@ -84,27 +85,37 @@ const scopeLabel = computed(() =>
     </p>
     <template v-else-if="scope">
       <p v-if="scope.message && !scope.can_act" class="hint" role="status">{{ scope.message }}</p>
-      <button
+      <ActionMenuRichEntry
         v-if="scope.can_act && !scope.any_shared && scope.file_count > 0"
-        type="button"
-        role="menuitem"
+        icon="link"
+        icon-label="Partager"
+        title="Partager"
+        :description="
+          season != null
+            ? 'Propose les fichiers de cette saison sur Hive.'
+            : 'Propose les fichiers de cette fiche sur Hive.'
+        "
         :disabled="busy"
         @click="patchSharing(false)"
-      >
-        Partager
-      </button>
-      <button
+      />
+      <ActionMenuRichEntry
         v-if="scope.can_act && scope.any_shared"
-        type="button"
-        role="menuitem"
-        class="danger"
+        icon="hide"
+        icon-label="Ne plus partager"
+        title="Ne plus partager"
+        description="Retire les annonces de partage sur cette instance."
+        danger
         :disabled="busy"
         @click="confirmUnshare = true"
-      >
-        Ne plus partager
-      </button>
+      />
     </template>
-    <button type="button" role="menuitem" @click="emit('openEmpreintes')">Détails des empreintes</button>
+    <ActionMenuRichEntry
+      icon="search"
+      icon-label="Détails des empreintes"
+      title="Détails des empreintes"
+      description="Voir ce qui est déjà présent dans les ruches."
+      @click="emit('openEmpreintes')"
+    />
     <p v-if="actionError" class="error" role="alert">{{ actionError }}</p>
   </template>
 

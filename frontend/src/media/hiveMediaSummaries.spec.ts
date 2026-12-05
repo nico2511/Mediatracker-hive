@@ -10,13 +10,14 @@ describe("fetchHiveMediaSummaries", () => {
 
   it("calls the batch endpoint with a comma-separated id list", async () => {
     const request = vi.fn().mockResolvedValue([
-      { media_id: 11, shared: true, transfer_active: false, preparing: false, pull_only: false },
-      { media_id: 22, shared: false, transfer_active: true, preparing: false, pull_only: true },
+      { media_id: 11, shared: true, transfer_active: false, preparing: false, pull_only: false, has_file: true },
+      { media_id: 22, shared: false, transfer_active: true, preparing: false, pull_only: true, has_file: false },
     ]);
     const out = await fetchHiveMediaSummaries(request, [11, 22]);
     expect(request).toHaveBeenCalledWith("/api/v1/hive/media/sharing-summary?ids=11,22");
     expect(out[11]?.shared).toBe(true);
     expect(out[22]?.transfer_active).toBe(true);
+    expect(out[22]?.has_file).toBe(false);
   });
 
   it("envoie tous les ids si client_constants non chargé", async () => {

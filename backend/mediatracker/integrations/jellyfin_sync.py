@@ -4,8 +4,12 @@ The single configured user is the only one synced. Polling is the fallback
 when the webhook plugin is not pointed at this API; the default is 30 minutes.
 """
 
+from __future__ import annotations
+
 import logging
 import re
+from collections import defaultdict
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
@@ -234,6 +238,7 @@ def apply_watches(
     touched_media: set[int] = set()
     medias = list(db.scalars(select(Media)).all())
     accepted = {row.id: accepted_series_ids(row, watches, series_index) for row in medias}
+    pending: dict[int, list[JellyfinWatch]] = defaultdict(list)
     for watch in watches:
         if user_filter and watch.user_id and not _same_jellyfin_user(user_filter, watch.user_id):
             logger.debug(
@@ -243,9 +248,15 @@ def apply_watches(
             continue
         for item in match_media_items(db, watch, path_prefix, path_map, accepted):
             _remember_external_ids(db, item.media_id, watch)
-            if apply_played(db, item, watch, now):
-                changed += 1
-                touched_media.add(item.media_id)
+            pending[item.id].append(watch)
+    for item_id, group in pending.items():
+        item = db.get(MediaItem, item_id)
+        if item is None:
+            continue
+        combined = _combine_watches(group)
+        if apply_played(db, item, combined, now):
+            changed += 1
+            touched_media.add(item.media_id)
     if touched_media:
         from mediatracker.core.fiche_check import touch_fiche_checked
         from mediatracker.core.series_follow import stop_following_complete_series
@@ -266,6 +277,8 @@ def match_media_items(
     series_ids: dict[int, set[str]] | None = None,
 ) -> list[MediaItem]:
     """Map a Jellyfin item via its id, the file path, then TMDB provider ids."""
+    if watch.placeholder:
+        return []
     if watch.item_id:
         stored = list(db.scalars(select(MediaItem).where(MediaItem.jellyfin_item_id == watch.item_id)).all())
         if stored:
@@ -338,6 +351,8 @@ def _remember_external_ids(db: Session, media_id: int, watch: JellyfinWatch) -> 
 
 def apply_played(db: Session, item: MediaItem, watch: JellyfinWatch, now: datetime) -> bool:
     changed = False
+    if watch.placeholder:
+        return False
     if watch.item_id and item.jellyfin_item_id != watch.item_id:
         item.jellyfin_item_id = watch.item_id
         changed = True
@@ -370,6 +385,13 @@ def apply_played(db: Session, item: MediaItem, watch: JellyfinWatch, now: dateti
         item.watched_at = None
         if item.state == "watched":
             item.state = "downloaded" if item.downloaded else "missing"
+        record_event(
+            db,
+            "item.unwatched",
+            media_id=item.media_id,
+            item_id=item.id,
+            payload={"source": "jellyfin"},
+        )
     return True
 
 
@@ -396,6 +418,7 @@ def diagnose_media(
     names = _series_names(accepted, watches, series_index)
     primary = (media.jellyfin_series_id or "").strip() or (sorted(accepted)[0] if accepted else None)
     if not accepted:
+        candidate = suggest_jellyfin_series_candidate(media, watches, series_index)
         return {
             "series_id": None,
             "series_ids": [],
@@ -405,6 +428,12 @@ def diagnose_media(
             "summary": _not_found_summary(media),
             "episodes": [],
             "unmatched": [],
+            "link_state": "unmatched",
+            "sync_ok": False,
+            "watched_count": 0,
+            "present_count": 0,
+            "unmatched_count": 0,
+            "candidate": candidate,
         }
     matched: list[dict] = []
     unmatched: list[dict] = []
@@ -418,14 +447,15 @@ def diagnose_media(
         ]
         same = [watch for watch in slot if _episode_belongs(media, watch, {media.id: accepted})]
         if same:
-            watch = same[0]
-            if watch.played:
+            played = any(row.played for row in same)
+            watch = next((row for row in same if row.played), same[0])
+            if played:
                 reason = "Vu dans Jellyfin."
             elif watch.played_percent is not None:
                 reason = f"Présent dans Jellyfin, lecture {watch.played_percent} %."
             else:
                 reason = "Présent dans Jellyfin, non marqué vu."
-            matched.append(_diag_row(item, True, watch.played, reason))
+            matched.append(_diag_row(item, True, played, reason))
             continue
         if slot:
             reason = "L'épisode existe dans Jellyfin mais pas pour cette série."
@@ -434,6 +464,9 @@ def diagnose_media(
             reason = f"{label} absent des épisodes Jellyfin de cette série."
         unmatched.append(_diag_row(item, False, False, reason))
     summary = f"{len(unmatched)} épisode(s) non rapproché(s)." if unmatched else None
+    watched_count = sum(1 for row in matched if row["played"])
+    present_count = len(matched) - watched_count
+    linked = _fiche_series_linked(media, accepted, len(matched), series_index)
     return {
         "series_id": primary,
         "series_ids": sorted(accepted),
@@ -443,7 +476,89 @@ def diagnose_media(
         "summary": summary,
         "episodes": matched,
         "unmatched": unmatched,
+        "link_state": "matched" if linked else "unmatched",
+        "sync_ok": linked,
+        "watched_count": watched_count,
+        "present_count": present_count,
+        "unmatched_count": len(unmatched),
+        "candidate": suggest_jellyfin_series_candidate(media, watches, series_index) if not linked else None,
     }
+
+
+def _fiche_series_linked(
+    media: Media,
+    accepted: set[str],
+    matched_episodes: int,
+    series_index: dict[str, dict] | None,
+) -> bool:
+    """A fiche is linked to Jellyfin only after explicit validation or a provider / episode match."""
+    if (media.jellyfin_series_id or "").strip():
+        return True
+    if matched_episodes > 0:
+        return True
+    for series_id in accepted:
+        raw = (series_index or {}).get(series_id)
+        if not isinstance(raw, dict):
+            continue
+        if _provider_linked(media, _view_from_item(raw)):
+            return True
+    return False
+
+
+def _provider_linked(media: Media, view: _SeriesView) -> bool:
+    if media.tmdb_id is not None and view.tmdb is not None and media.tmdb_id == view.tmdb:
+        return True
+    if media.tvdb_id is not None and view.tvdb is not None and media.tvdb_id == view.tvdb:
+        return True
+    if media.imdb_id and view.imdb and media.imdb_id.casefold() == view.imdb.casefold():
+        return True
+    return False
+
+
+def suggest_jellyfin_series_candidate(
+    media: Media,
+    watches: list[JellyfinWatch],
+    series_index: dict[str, dict] | None,
+) -> dict | None:
+    """Propose a Jellyfin series with the same title and year within one, without linking it."""
+    manual = (media.jellyfin_series_id or "").strip()
+    if manual:
+        return None
+    best: dict | None = None
+    for series_id, raw in (series_index or {}).items():
+        if not isinstance(series_id, str) or not series_id or not isinstance(raw, dict):
+            continue
+        view = _view_from_item(raw)
+        if not _view_matches(media, view):
+            continue
+        episode_count = sum(
+            1
+            for watch in watches
+            if watch.item_type == "Episode" and watch.series_id == series_id and not watch.placeholder
+        )
+        year_within_one = media.year is not None and view.year is not None and abs(media.year - view.year) <= 1
+        row = {
+            "id": series_id,
+            "name": view.name or raw.get("Name") or media.title,
+            "year": view.year,
+            "original_title": view.original,
+            "episode_count": episode_count,
+            "year_within_one": year_within_one,
+        }
+        if best is None or episode_count > best["episode_count"]:
+            best = row
+    return best
+
+
+def _combine_watches(watches: list[JellyfinWatch]) -> JellyfinWatch:
+    played = any(row.played for row in watches)
+    primary = next((row for row in reversed(watches) if row.played), watches[-1])
+    last_played: datetime | None = None
+    for row in watches:
+        if row.played and row.last_played_at is not None:
+            if last_played is None or row.last_played_at > last_played:
+                last_played = row.last_played_at
+    return replace(primary, played=played, last_played_at=last_played or primary.last_played_at)
 
 
 def accepted_series_ids(
@@ -804,6 +919,17 @@ def _text(db: Session, key: str) -> str:
     if row is None or not row.value:
         return ""
     return row.value
+
+
+def jellyfin_sync_failed_since(db: Session) -> datetime | None:
+    """When the last Jellyfin poll failed and has not been cleared yet."""
+    row = db.get(Setting, LAST_ERROR)
+    if row is None or not row.value:
+        return None
+    moment = row.updated_at
+    if moment.tzinfo is None:
+        return moment.replace(tzinfo=timezone.utc)
+    return moment
 
 
 def _secret(db: Session, key: str, settings: Settings) -> str:

@@ -72,6 +72,7 @@ EVENT_TYPES = frozenset(
         "jellyfin_history.imported",
         "jellyfin_history.import_failed",
         "item.watched",
+        "item.unwatched",
         "aria2.unreachable",
         "aria2.reachable",
         "provider.health_changed",

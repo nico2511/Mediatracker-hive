@@ -3,7 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const apiMock = vi.hoisted(() => vi.fn());
 
-vi.mock("../api", () => ({ api: apiMock, userFacingApiError: (_e: unknown, f: string) => f }));
+vi.mock("../api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api")>();
+  return { ...actual, api: (...args: unknown[]) => apiMock(...args) };
+});
 vi.mock("../settings", () => ({
   fetchSettings: async () => ({
     settings: [{ key: "tmdb_region", value: "FR", secret: false, set: true }],

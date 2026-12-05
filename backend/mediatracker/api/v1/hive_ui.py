@@ -53,6 +53,7 @@ from mediatracker.hive.share_policy import (
     hive_catalog_auto_share_enabled,
     revoke_share_intent,
 )
+from mediatracker.hive.share_scope import item_has_local_file
 from mediatracker.hive.share_ui_state import (
     ShareUiBatchFields,
     batch_share_ui_fields,
@@ -628,6 +629,7 @@ class MediaShareSummaryOut(BaseModel):
     transfer_active: bool
     preparing: bool
     pull_only: bool
+    has_file: bool
 
 
 def _batch_media_share_summaries(db: Session, _settings: Settings, media_ids: list[int]) -> list[MediaShareSummaryOut]:
@@ -718,9 +720,12 @@ def _batch_media_share_summaries(db: Session, _settings: Settings, media_ids: li
         shared = False
         transfer_active = False
         preparing = False
+        has_file = False
         for item in items_by_media.get(media_id, []):
             if item.id is None:
                 continue
+            if item_has_local_file(item):
+                has_file = True
             sh_base = shareable_base(item)
             shared = shared or (sh_base and not effective_exclude_all(item.id))
             transfer_active = transfer_active or (item.id in transfer_active_ids)
@@ -732,6 +737,7 @@ def _batch_media_share_summaries(db: Session, _settings: Settings, media_ids: li
                 transfer_active=transfer_active,
                 preparing=preparing,
                 pull_only=pull_only,
+                has_file=has_file,
             )
         )
     return summaries
@@ -748,6 +754,7 @@ def _media_share_summary_for_id(db: Session, settings: Settings, media_id: int) 
         transfer_active=False,
         preparing=False,
         pull_only=pull_only,
+        has_file=False,
     )
 
 

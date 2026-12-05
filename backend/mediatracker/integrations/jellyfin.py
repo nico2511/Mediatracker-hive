@@ -55,6 +55,7 @@ class JellyfinWatch:
     series_original_name: str | None = None
     last_played_at: datetime | None = None
     playback_event: bool = False
+    placeholder: bool = False
 
 
 class JellyfinClient:
@@ -392,9 +393,26 @@ def resolve_user_id(client: JellyfinClient, configured: str | None) -> str:
     return user_id
 
 
+def is_jellyfin_placeholder(*sources: dict | None) -> bool:
+    """Missing or virtual Jellyfin rows must not drive watched state in MediaTracker."""
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        if _as_bool(source.get("IsVirtualItem")) is True:
+            return True
+        if _as_bool(source.get("IsMissing")) is True:
+            return True
+        location = source.get("LocationType")
+        if isinstance(location, str) and location.strip().casefold() == "virtual":
+            return True
+    return False
+
+
 def from_api_item(raw: dict, series_by_id: dict[str, dict] | None = None) -> JellyfinWatch | None:
     item_type = str(raw.get("Type") or "")
     if item_type not in _ITEM_TYPES:
+        return None
+    if is_jellyfin_placeholder(raw):
         return None
     user_data = raw.get("UserData") if isinstance(raw.get("UserData"), dict) else {}
     played, percent = _played_state(user_data, raw)
@@ -476,6 +494,8 @@ def parse_webhook(payload: dict) -> JellyfinWatch | None:
         played = True
         playback_event = True
     elif played is None:
+        return None
+    if is_jellyfin_placeholder(item, payload):
         return None
     providers = item.get("ProviderIds") if isinstance(item.get("ProviderIds"), dict) else {}
     tmdb = _first_int(payload.get("Provider_tmdb"), payload.get("Provider_Tmdb"), providers.get("Tmdb"))

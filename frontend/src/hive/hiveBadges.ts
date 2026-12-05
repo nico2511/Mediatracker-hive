@@ -53,6 +53,14 @@ export interface HiveMediaSummary {
   transfer_active: boolean;
   preparing: boolean;
   pull_only: boolean;
+  has_file: boolean;
+}
+
+export function hiveSharedSummaryBadge(summary: HiveMediaSummary | undefined): HiveBadge | null {
+  if (!summary?.shared) {
+    return null;
+  }
+  return { key: "shared", label: "Partagé", tone: "info" };
 }
 
 export function hiveBadgesFromMediaSummary(summary: HiveMediaSummary | undefined): HiveBadge[] {
@@ -70,7 +78,7 @@ export function hiveBadgesFromMediaSummary(summary: HiveMediaSummary | undefined
     hive_keep: false,
     keep: false,
     pull_only: summary.pull_only,
-    has_file: true,
+    has_file: summary.has_file,
     catalog_entry_local: false,
   };
   return hiveBadgesForState(pseudo);

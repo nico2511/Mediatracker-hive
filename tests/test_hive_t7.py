@@ -197,6 +197,7 @@ def test_media_sharing_summary(client):
     summary = client.get(f"/api/v1/hive/media/{media_id}/sharing-summary").json()
     assert summary["media_id"] == media_id
     assert summary["shared"] is False
+    assert summary["has_file"] is False
 
 
 def test_batch_media_sharing_summary(client):
@@ -224,6 +225,7 @@ def test_batch_media_sharing_summary(client):
     assert {row["media_id"] for row in batch} == {id_a, id_b}
     for row in batch:
         assert row["shared"] is False
+        assert row["has_file"] is False
 
 
 def test_batch_media_sharing_summary_query_budget(client, app):

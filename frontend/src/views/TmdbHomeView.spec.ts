@@ -211,6 +211,15 @@ describe("TmdbHomeView", () => {
     await flushPromises();
   });
 
+  it("affiche À trier même vide en haut de page", async () => {
+    const wrapper = mount(TmdbHomeView, { global: { stubs: { RouterLink: true } } });
+    await flushPromises();
+    const text = wrapper.text();
+    expect(text).toContain("À trier");
+    expect(text).toContain("Rien à trier");
+    expect(text.indexOf("À trier")).toBeLessThan(text.indexOf("Progression"));
+  });
+
   it("affiche les blocs personnels au-dessus des rangées TMDB", async () => {
     const wrapper = mount(TmdbHomeView, { global: { stubs: { RouterLink: true } } });
     await flushPromises();

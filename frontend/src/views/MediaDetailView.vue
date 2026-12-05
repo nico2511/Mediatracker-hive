@@ -7,7 +7,9 @@ import TmdbPosterImg from "../components/TmdbPosterImg.vue";
 import DeleteFicheDialog from "../components/DeleteFicheDialog.vue";
 import FicheMaintenance from "../components/FicheMaintenance.vue";
 import FicheStateActions from "../components/FicheStateActions.vue";
+import FicheJellyfinCard from "../components/FicheJellyfinCard.vue";
 import FicheHideMenuEntry from "../components/FicheHideMenuEntry.vue";
+import ActionMenuRichEntry from "../components/ActionMenuRichEntry.vue";
 import TrailerPlayerDialog from "../components/TrailerPlayerDialog.vue";
 import { trailerSubtitle } from "../trailerSubtitle";
 import FilmFileBlock from "../components/FilmFileBlock.vue";
@@ -50,6 +52,12 @@ import {
 import { useProgressStream, type ProgressPayload } from "../composables/useProgressStream";
 import { fileStatusIcon, fileStatusLabel } from "../fileStatus";
 import { formatParis } from "../time";
+import {
+  jellyfinFoldSummary,
+  jellyfinHeroProblemPill,
+  jellyfinUiState,
+  type JellyfinFicheDiag,
+} from "./ficheJellyfinHelpers";
 import { useHiveEnabled } from "../composables/useHive";
 import { tmdbBackdropSrc, tmdbPosterSrc } from "../tmdbImages";
 import { tmdbRatingLabel, tmdbVoteCountPhrase } from "../tmdbRatingLabel";
@@ -1095,18 +1103,7 @@ interface JellyfinEpisode {
   reason: string;
 }
 
-interface JellyfinDiag {
-  configured: boolean;
-  series_id: string | null;
-  series_ids?: string[];
-  series_name: string | null;
-  manual_series_id?: string | null;
-  synced_at: string | null;
-  detail: string;
-  summary?: string | null;
-  episodes: JellyfinEpisode[];
-  unmatched?: JellyfinEpisode[];
-}
+type JellyfinDiag = JellyfinFicheDiag;
 
 interface JellyfinSeriesHit {
   id: string;
@@ -1119,53 +1116,14 @@ const libraryFolders = ref<LibraryChoice[]>([]);
 const showFolders = ref(false);
 const jellyfin = ref<JellyfinDiag | null>(null);
 const jellyfinFailed = ref(false);
+const jellyfinSyncFailedSince = ref<string | null>(null);
+const jellyfinCardRef = ref<InstanceType<typeof FicheJellyfinCard> | null>(null);
+const jellyfinFoldOpen = ref(false);
 
-type JellyfinBucket = "problem" | "present" | "watched";
+const jellyfinUi = computed(() => jellyfinUiState(jellyfin.value, jellyfinFailed.value));
+const jellyfinHeroPill = computed(() => jellyfinHeroProblemPill(jellyfin.value, jellyfinFailed.value));
+const jellyfinCollapsedSummary = computed(() => jellyfinFoldSummary(jellyfin.value, jellyfinFailed.value));
 
-interface JellyfinRow extends JellyfinEpisode {
-  bucket: JellyfinBucket;
-}
-
-const jellyfinBuckets = computed(() => {
-  const episodes = jellyfin.value?.episodes ?? [];
-  const unmatched = jellyfin.value?.unmatched ?? [];
-  const watched = episodes.filter((row) => row.played).map((row) => ({ ...row, bucket: "watched" as const }));
-  const present = episodes.filter((row) => !row.played).map((row) => ({ ...row, bucket: "present" as const }));
-  const problem = unmatched.map((row) => ({ ...row, bucket: "problem" as const }));
-  return [
-    { key: "problem" as const, title: "Non rapprochés", rows: problem },
-    { key: "present" as const, title: "Présents", rows: present },
-    { key: "watched" as const, title: "Vus", rows: watched },
-  ];
-});
-
-const jellyfinChips = computed(() => {
-  const count = (key: JellyfinBucket) => jellyfinBuckets.value.find((group) => group.key === key)?.rows.length ?? 0;
-  const watched = count("watched");
-  const present = count("present");
-  const problem = count("problem");
-  return [
-    { key: "watched", label: watched === 1 ? "1 vu" : `${watched} vus`, count: watched },
-    { key: "present", label: present === 1 ? "1 présent" : `${present} présents`, count: present },
-    { key: "problem", label: problem === 1 ? "1 non rapproché" : `${problem} non rapprochés`, count: problem },
-  ].filter((chip) => chip.count > 0);
-});
-
-function jellyfinSeasons(rows: JellyfinRow[]) {
-  const bySeason = new Map<number, JellyfinRow[]>();
-  for (const row of rows) {
-    const season = row.season ?? 0;
-    const list = bySeason.get(season) ?? [];
-    list.push(row);
-    bySeason.set(season, list);
-  }
-  return [...bySeason.entries()]
-    .sort((left, right) => left[0] - right[0])
-    .map(([season, items]) => ({
-      season,
-      items: [...items].sort((left, right) => (left.episode ?? 0) - (right.episode ?? 0) || left.item_id - right.item_id),
-    }));
-}
 const jellyfinQuery = ref("");
 const jellyfinHits = ref<JellyfinSeriesHit[]>([]);
 const jellyfinLinkError = ref("");
@@ -1244,18 +1202,27 @@ async function loadJellyfin() {
     return;
   }
   jellyfinFailed.value = false;
+  jellyfinSyncFailedSince.value = null;
   try {
     jellyfin.value = await api<JellyfinDiag>(`/api/v1/media/${media.value.id}/jellyfin`);
   } catch (err) {
     jellyfinFailed.value = true;
+    if (err instanceof ApiError && typeof err.problem?.sync_failed_since === "string") {
+      jellyfinSyncFailedSince.value = err.problem.sync_failed_since;
+    }
     jellyfin.value = {
       configured: true,
-      series_id: null,
-      series_name: null,
-      synced_at: null,
+      series_id: jellyfin.value?.series_id ?? null,
+      series_ids: jellyfin.value?.series_ids ?? [],
+      series_name: jellyfin.value?.series_name ?? null,
+      manual_series_id: jellyfin.value?.manual_series_id ?? null,
+      synced_at: jellyfin.value?.synced_at ?? null,
       detail: userFacingApiError(err, "Diagnostic Jellyfin indisponible."),
-      episodes: [],
-      unmatched: [],
+      summary: jellyfin.value?.summary ?? null,
+      episodes: jellyfin.value?.episodes ?? [],
+      unmatched: jellyfin.value?.unmatched ?? [],
+      link_state: jellyfin.value?.link_state,
+      sync_ok: jellyfin.value?.sync_ok,
     };
   }
 }
@@ -1266,6 +1233,7 @@ async function resyncJellyfin() {
   }
   error.value = "";
   jellyfinFailed.value = false;
+  jellyfinSyncFailedSince.value = null;
   try {
     jellyfin.value = await api<JellyfinDiag>(`/api/v1/media/${media.value.id}/jellyfin/sync`, { method: "POST" });
     message.value = "Synchro Jellyfin terminée.";
@@ -1273,6 +1241,9 @@ async function resyncJellyfin() {
   } catch (err) {
     const detail = userFacingApiError(err, "Resynchronisation impossible.");
     jellyfinFailed.value = true;
+    if (err instanceof ApiError && typeof err.problem?.sync_failed_since === "string") {
+      jellyfinSyncFailedSince.value = err.problem.sync_failed_since;
+    }
     error.value = detail;
     jellyfin.value = {
       configured: jellyfin.value?.configured ?? true,
@@ -1300,11 +1271,15 @@ async function searchJellyfinSeries() {
       `/api/v1/media/${media.value.id}/jellyfin/series?q=${encodeURIComponent(jellyfinQuery.value.trim())}`,
     );
     jellyfinHits.value = body.items;
+    jellyfinCardRef.value?.setHits(body.items);
     if (!body.items.length) {
       jellyfinLinkError.value = "Aucune série Jellyfin pour ce nom.";
+      jellyfinCardRef.value?.setSearchError("Aucune série Jellyfin pour ce nom.");
     }
   } catch (err) {
-    jellyfinLinkError.value = userFacingApiError(err, "Recherche impossible.");
+    const message = userFacingApiError(err, "Recherche impossible.");
+    jellyfinLinkError.value = message;
+    jellyfinCardRef.value?.setSearchError(message);
   }
 }
 
@@ -1614,7 +1589,13 @@ const ficheReglagesSummary = computed(() => {
     `conservation : ${conservationSettingSummary.value}`,
     identificationSettingSummary.value,
     showFolders.value ? "dossier en cours" : "aucun dossier associé",
-    jellyfin.value?.synced_at ? "Jellyfin synchronisé" : "Jellyfin",
+    jellyfinUi.value === "matched-partial" || jellyfinUi.value === "matched-full"
+      ? "Jellyfin synchronisé"
+      : jellyfinUi.value === "failed"
+        ? "Jellyfin en échec"
+        : jellyfinUi.value === "unmatched"
+          ? "Jellyfin non rapprochée"
+          : "Jellyfin",
     "maintenance OK",
   ];
   return parts.join(" · ");
@@ -1735,6 +1716,9 @@ function episodeStatusIconName(episodeRow: Episode): string {
             >
               Partage actif
             </span>
+            <span v-if="media.followed && media.type === 'series' && jellyfinHeroPill" class="pill warn">
+              {{ jellyfinHeroPill }}
+            </span>
           </p>
           <p
             v-if="media.followed && media.type === 'series'"
@@ -1838,43 +1822,65 @@ function episodeStatusIconName(episodeRow: Episode): string {
           <span class="summary hint">{{ unfollowedMoreSummary }}</span>
         </span>
         <LineMoreActions trigger-variant="fiche" menu-aria-label="Plus d'actions sur la fiche">
-          <button type="button" class="action-menu-item" role="menuitem" @click="setMediaKeep(!media.keep)">
-            {{ media.keep ? "Ne plus garder" : media.type === "series" ? "Garder la série" : "Garder le film" }}
-          </button>
-          <button type="button" class="action-menu-item" role="menuitem" @click="reglagesOpen = true">
-            Réglages et sources
-          </button>
-          <button
+          <ActionMenuRichEntry
+            icon="followed"
+            :icon-label="media.keep ? 'Ne plus garder' : media.type === 'series' ? 'Garder la série' : 'Garder le film'"
+            :title="media.keep ? 'Ne plus garder' : media.type === 'series' ? 'Garder la série' : 'Garder le film'"
+            :description="
+              media.keep
+                ? 'La fiche redevient éligible au nettoyage automatique.'
+                : 'La fiche reste hors du nettoyage automatique.'
+            "
+            @click="setMediaKeep(!media.keep)"
+          />
+          <ActionMenuRichEntry
+            icon="gear"
+            icon-label="Réglages et sources"
+            title="Réglages et sources"
+            description="Source, conservation, identification et maintenance."
+            @click="reglagesOpen = true"
+          />
+          <ActionMenuRichEntry
             v-if="media.tmdb_url"
-            type="button"
-            class="action-menu-item"
-            role="menuitem"
+            icon="link"
+            icon-label="Ouvrir TMDB"
+            title="Ouvrir TMDB"
+            description="Ouvre la fiche catalogue dans un nouvel onglet."
             @click="openExternalTab(media.tmdb_url!)"
-          >
-            Ouvrir TMDB
-          </button>
-          <button type="button" class="action-menu-item" role="menuitem" @click="reglagesOpen = true">
-            Changer l'identifiant TMDB
-          </button>
+          />
+          <ActionMenuRichEntry
+            icon="identified"
+            icon-label="Changer l'identifiant TMDB"
+            title="Changer l'identifiant TMDB"
+            description="Relier cette fiche à une autre entrée du catalogue."
+            @click="reglagesOpen = true"
+          />
           <template v-if="!media.hidden_at">
             <hr class="action-menu-separator" role="none" />
             <FicheHideMenuEntry @hide="hideFiche" />
           </template>
           <hr class="action-menu-separator" role="none" />
-          <button
+          <ActionMenuRichEntry
             v-if="ficheHasFiles"
-            type="button"
-            class="action-menu-item danger"
-            role="menuitem"
+            icon="trash"
+            icon-label="Supprimer"
+            :title="media.type === 'series' ? 'Supprimer tous les fichiers' : 'Supprimer le film'"
+            :description="
+              media.type === 'series'
+                ? 'Les fichiers vont à la corbeille. La fiche reste.'
+                : 'Le fichier va à la corbeille. La fiche reste.'
+            "
+            danger
             @click="deleteFiles('media', {})"
-          >
-            <StatusIcon name="trash" label="Supprimer" />
-            {{ media.type === "series" ? "Supprimer tous les fichiers" : "Supprimer le film" }}
-          </button>
-          <button type="button" class="action-menu-item danger" role="menuitem" @click="ficheDelete = true">
-            <StatusIcon name="trash" label="Supprimer la fiche" />
-            Supprimer la fiche…
-          </button>
+          />
+          <ActionMenuRichEntry
+            icon="trash"
+            icon-label="Supprimer la fiche"
+            title="Supprimer la fiche…"
+            description="Retire la fiche, après confirmation."
+            danger
+            @click="ficheDelete = true"
+          />
         </LineMoreActions>
       </div>
     </article>
@@ -2170,6 +2176,38 @@ function episodeStatusIconName(episodeRow: Episode): string {
     />
     </div>
 
+    <details
+      v-if="media.followed && media.type === 'series' && jellyfin?.configured"
+      class="panel fiche-fold fiche-fold--jellyfin"
+      data-testid="fiche-jellyfin-fold"
+      :open="jellyfinFoldOpen || undefined"
+      @toggle="jellyfinFoldOpen = ($event.target as HTMLDetailsElement).open"
+    >
+      <summary class="fold-head">
+        <StatusIcon name="progress" label="Jellyfin" />
+        <span class="fold-title">
+          <span class="label">Jellyfin</span>
+          <span class="summary hint">{{ jellyfinCollapsedSummary }}</span>
+        </span>
+        <span class="open-txt">{{ jellyfinFoldOpen ? "Replier" : "Déplier" }}</span>
+        <span class="chev" aria-hidden="true">▾</span>
+      </summary>
+      <div class="fold-body fiche-jellyfin-body">
+        <FicheJellyfinCard
+          v-if="jellyfin"
+          ref="jellyfinCardRef"
+          :diag="jellyfin"
+          :failed="jellyfinFailed"
+          :sync-failed-since="jellyfinSyncFailedSince"
+          :format-date-time="formatDateTime"
+          @resync="resyncJellyfin"
+          @validate-link="linkJellyfinSeries"
+          @link="linkJellyfinSeries"
+          @search="(query) => { jellyfinQuery = query; void searchJellyfinSeries(); }"
+        />
+      </div>
+    </details>
+
     <HiveMediaShareRow
       v-if="showHiveFicheBlock && media.type === 'film' && primaryItemId && filmFilePresent"
       :state="hiveShare"
@@ -2314,36 +2352,36 @@ function episodeStatusIconName(episodeRow: Episode): string {
                 @changed="refreshHiveEpisodeShares"
                 @open-empreintes="hiveEmpreintesSignal += 1"
               />
-              <button
-                type="button"
-                role="menuitem"
+              <ActionMenuRichEntry
+                icon="watched"
+                icon-label="Marquer la saison comme vue"
+                title="Marquer la saison comme vue"
+                description="Tous les épisodes de cette saison passent à « vu »."
                 @click="group.number != null && markSeasonWatched(group.number)"
-              >
-                Marquer la saison comme vue
-              </button>
-              <button
-                type="button"
-                role="menuitem"
+              />
+              <ActionMenuRichEntry
+                icon="undo"
+                icon-label="Marquer la saison comme non vue"
+                title="Marquer la saison comme non vue"
+                description="Remet les épisodes de cette saison en non vus."
                 @click="group.number != null && markSeasonWatched(group.number, true)"
-              >
-                Marquer la saison comme non vue
-              </button>
-              <button
-                type="button"
-                class="danger"
-                role="menuitem"
+              />
+              <ActionMenuRichEntry
+                icon="trash"
+                icon-label="Supprimer la saison"
+                title="Supprimer la saison"
+                description="Envoie les fichiers de la saison à la corbeille."
+                danger
                 @click="group.number != null && deleteFiles('season', { season: group.number })"
-              >
-                <StatusIcon name="trash" label="Supprimer" /> Supprimer la saison
-              </button>
-              <button
-                type="button"
+              />
+              <ActionMenuRichEntry
+                icon="refresh"
+                icon-label="Forcer la saison"
+                title="Forcer la saison"
+                description="Relance la recherche de tous les épisodes de la saison."
                 data-force-season
-                role="menuitem"
                 @click="group.number != null && forceDownload({ season: group.number })"
-              >
-                Forcer la saison
-              </button>
+              />
             </LineMoreActions>
           </div>
         </div>
@@ -2422,38 +2460,42 @@ function episodeStatusIconName(episodeRow: Episode): string {
                     <span class="switch-ui" aria-hidden="true"></span>
                   </span>
                 </label>
-                <LineMoreActions trigger-variant="fiche" menu-aria-label="Plus d'actions sur la saison">
-                  <button
-                    type="button"
-                    role="menuitem"
+                <LineMoreActions trigger-variant="fiche" menu-aria-label="Plus d'actions sur l'épisode">
+                  <ActionMenuRichEntry
+                    :icon="episodeRow.watched ? 'undo' : 'watched'"
+                    :icon-label="episodeRow.watched ? 'Marquer comme non vu' : 'Marquer comme vu'"
+                    :title="episodeRow.watched ? 'Marquer comme non vu' : 'Marquer comme vu'"
+                    :description="
+                      episodeRow.watched
+                        ? 'Cet épisode repasse en non vu.'
+                        : 'Cet épisode seulement.'
+                    "
                     @click="markWatched({ item_id: episodeRow.id, undo: episodeRow.watched })"
-                  >
-                    {{ episodeRow.watched ? 'Marquer comme non vu' : 'Marquer comme vu' }}
-                  </button>
-                  <button
+                  />
+                  <ActionMenuRichEntry
                     v-if="group.number != null && episodeRow.episode != null"
-                    type="button"
-                    role="menuitem"
+                    icon="until"
+                    icon-label="Marquer comme vu jusqu'à cet épisode"
+                    title="Marquer comme vu jusqu'à cet épisode"
+                    description="Marque aussi tous les épisodes précédents."
                     @click="markWatched({ until_season: group.number, until_episode: episodeRow.episode })"
-                  >
-                    Marquer comme vu jusqu'à cet épisode
-                  </button>
-                  <button
+                  />
+                  <ActionMenuRichEntry
                     v-if="episodeRow.trash_entry_id"
-                    type="button"
-                    role="menuitem"
+                    icon="disk"
+                    icon-label="Restaurer"
+                    title="Restaurer"
+                    description="Récupère le fichier depuis la corbeille."
                     @click="restoreTrashEntry(episodeRow.trash_entry_id!)"
-                  >
-                    Restaurer
-                  </button>
-                  <button
+                  />
+                  <ActionMenuRichEntry
                     v-else-if="episodeRow.file_status === 'absent' && episodeRow.file_absent"
-                    type="button"
-                    role="menuitem"
+                    icon="downloaded"
+                    icon-label="Retélécharger"
+                    title="Retélécharger"
+                    description="Relance le téléchargement et remplace le fichier."
                     @click="redownloadItem(episodeRow.id)"
-                  >
-                    Retélécharger
-                  </button>
+                  />
                   <template v-if="episodeRow.state === 'ambiguous'">
                     <p class="hint episode-classify" role="none">
                       À classer :
@@ -2472,42 +2514,42 @@ function episodeStatusIconName(episodeRow: Episode): string {
                       <button type="button" role="menuitem" @click="assignSlot(episodeRow.id)">Classer</button>
                     </p>
                   </template>
-                  <button
+                  <ActionMenuRichEntry
                     v-if="episodeRow.source_available && !episodeRow.downloaded && !episodeRow.download_active && manualOpen"
-                    type="button"
-                    class="primary"
-                    role="menuitem"
+                    icon="downloaded"
+                    icon-label="Télécharger"
+                    title="Télécharger"
+                    description="Ajoute l'épisode à la file de téléchargement."
+                    primary
                     @click="queueEpisode(episodeRow.id)"
-                  >
-                    Télécharger
-                  </button>
+                  />
                   <HiveContextMenuItems
                     :media-item-id="episodeRow.id"
                     :media-id="media.id"
                     :hive-enabled="hiveEnabled"
+                    file-scope="episode"
                     :versions-to="`/medias/${media.id}?reglages=ouverts`"
                     @changed="reload"
                   />
-                  <button
+                  <ActionMenuRichEntry
                     v-if="episodeRow.source_available || episodeFileOnDisk(episodeRow) || episodeRow.downloaded"
-                    type="button"
+                    icon="refresh"
+                    :icon-label="forceRedownloadLabel(false, episodeFileOnDisk(episodeRow))"
+                    :title="forceRedownloadLabel(false, episodeFileOnDisk(episodeRow))"
+                    description="Relance la recherche et le téléchargement."
                     class="force-download"
                     data-force-download
-                    role="menuitem"
                     @click="forceDownload({ item_id: episodeRow.id })"
-                  >
-                    <span class="force-dl-short">{{ forceRedownloadLabel(true, episodeFileOnDisk(episodeRow)) }}</span>
-                    <span class="force-dl-long">{{ forceRedownloadLabel(false, episodeFileOnDisk(episodeRow)) }}</span>
-                  </button>
-                  <button
+                  />
+                  <ActionMenuRichEntry
                     v-if="episodeRow.downloaded"
-                    type="button"
-                    class="danger"
-                    role="menuitem"
+                    icon="trash"
+                    icon-label="Supprimer"
+                    title="Supprimer"
+                    description="Envoie le fichier de l'épisode à la corbeille."
+                    danger
                     @click="deleteFiles('episode', { item_id: episodeRow.id })"
-                  >
-                    <StatusIcon name="trash" label="Supprimer" /> Supprimer
-                  </button>
+                  />
                 </LineMoreActions>
               </div>
               <HiveLocalCatalogueBlock
@@ -2793,32 +2835,6 @@ function episodeStatusIconName(episodeRow: Episode): string {
                 </div>
               </li>
             </ul>
-          </article>
-
-          <article v-if="media.type === 'series'" class="set-card">
-            <div class="top">
-              <h3>Jellyfin</h3>
-              <span class="pill ok" v-if="jellyfin?.synced_at">Synchronisé</span>
-            </div>
-            <p class="desc hint">
-              Dernière synchro :
-              {{ jellyfin?.synced_at ? formatDateTime(jellyfin.synced_at) : "jamais" }}
-            </p>
-            <div class="acts">
-              <button type="button" class="primary" @click="resyncJellyfin">Resynchroniser</button>
-            </div>
-            <details class="jellyfin-detail">
-              <summary>Détail et lien manuel</summary>
-              <div class="jellyfin-bar">
-                <span v-for="chip in jellyfinChips" :key="chip.key" class="jellyfin-chip" :class="chip.key">{{ chip.label }}</span>
-              </div>
-              <label>
-                <span>Lier à une série Jellyfin</span>
-                <input v-model="jellyfinQuery" placeholder="Nom de la série" @keydown.enter.prevent="searchJellyfinSeries" />
-              </label>
-              <button type="button" @click="searchJellyfinSeries">Chercher</button>
-              <p v-if="jellyfinLinkError" class="error">{{ jellyfinLinkError }}</p>
-            </details>
           </article>
 
           <article class="set-card">

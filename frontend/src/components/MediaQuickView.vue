@@ -4,11 +4,33 @@ import { useRouter } from "vue-router";
 
 import {api, userFacingApiError} from "../api";
 import type { QuickTarget } from "../quick";
+import HiveCardShareMenuButton from "./HiveCardShareMenuButton.vue";
+import HiveSharedOnlyBadge from "./HiveSharedOnlyBadge.vue";
 import StatusIcon from "./StatusIcon.vue";
 import TmdbPosterImg from "./TmdbPosterImg.vue";
+import type { HiveMediaSummary } from "../hive/hiveBadges";
+import { fetchHiveMediaSummaries } from "../media/hiveMediaSummaries";
 
-const props = defineProps<{ target: QuickTarget | null; follow?: boolean; stackOnTop?: boolean }>();
-const emit = defineEmits<{ close: []; changed: [] }>();
+const props = withDefaults(
+  defineProps<{
+    target: QuickTarget | null;
+    follow?: boolean;
+    stackOnTop?: boolean;
+    hiveEnabled?: boolean;
+    hiveSummary?: HiveMediaSummary;
+    serverActionsDisabled?: boolean;
+  }>(),
+  {
+    hiveEnabled: false,
+    serverActionsDisabled: false,
+  },
+);
+const emit = defineEmits<{
+  close: [];
+  changed: [];
+  hiveShareResult: [payload: { primary: string; secondary: string }];
+  hiveChanged: [];
+}>();
 const router = useRouter();
 
 interface MediaQuick {
@@ -43,6 +65,7 @@ const seasonsNote = ref("");
 const busy = ref(false);
 const error = ref("");
 const notice = ref("");
+const localHiveSummary = ref<HiveMediaSummary | undefined>(undefined);
 
 const view = computed(() => {
   const base = props.target;
@@ -68,6 +91,8 @@ const view = computed(() => {
   };
 });
 
+const hiveSummaryView = computed(() => localHiveSummary.value ?? props.hiveSummary);
+
 const series = computed(() => {
   const kind = view.value?.mediaType;
   return kind === "series" || kind === "tv";
@@ -86,8 +111,20 @@ watch(
     if (followOpen.value) {
       void prepareFollow();
     }
+    localHiveSummary.value = undefined;
     if (!target?.mediaId) {
       return;
+    }
+    if (props.hiveEnabled) {
+      void fetchHiveMediaSummaries(api, [target.mediaId])
+        .then((map) => {
+          if (props.target?.mediaId === target.mediaId) {
+            localHiveSummary.value = map[target.mediaId];
+          }
+        })
+        .catch(() => {
+          localHiveSummary.value = undefined;
+        });
     }
     try {
       const media = await api<MediaQuick>(`/api/v1/media/${target.mediaId}`);
@@ -242,6 +279,21 @@ async function restore() {
   }
 }
 
+function onHiveShareChanged() {
+  emit("hiveChanged");
+  const mediaId = view.value?.mediaId;
+  if (!props.hiveEnabled || mediaId == null) {
+    return;
+  }
+  void fetchHiveMediaSummaries(api, [mediaId])
+    .then((map) => {
+      localHiveSummary.value = map[mediaId];
+    })
+    .catch(() => {
+      localHiveSummary.value = undefined;
+    });
+}
+
 function openFiche() {
   const id = view.value?.mediaId;
   if (id == null) {
@@ -284,6 +336,7 @@ onUnmounted(() => document.removeEventListener("keydown", onKey));
             <p class="hint">
               <template v-if="view.year">{{ view.year }} · </template>
               {{ series ? "Série" : "Film" }}
+              <HiveSharedOnlyBadge v-if="view.mediaId" :summary="hiveSummaryView" />
             </p>
             <p class="quick-overview">{{ view.overview || "Pas de synopsis." }}</p>
             <p v-if="cleanupReason" class="hint">{{ cleanupReason }}</p>
@@ -299,6 +352,18 @@ onUnmounted(() => document.removeEventListener("keydown", onKey));
           </template>
           <template v-else>
             <button v-if="view.mediaId" type="button" class="button" @click="openFiche">Fiche</button>
+            <HiveCardShareMenuButton
+              v-if="hiveEnabled && view.mediaId"
+              variant="inline"
+              :media-id="view.mediaId"
+              :media-title="view.title"
+              :media-type="view.mediaType || (series ? 'series' : 'film')"
+              :hive-enabled="hiveEnabled"
+              :hive-summary="hiveSummaryView"
+              :server-actions-disabled="serverActionsDisabled"
+              @result="emit('hiveShareResult', $event)"
+              @changed="onHiveShareChanged"
+            />
             <a
               v-if="view.jellyfinUrl"
               class="button"

@@ -539,6 +539,7 @@
             "anyOf": [
               {
                 "contentMediaType": "application/octet-stream",
+                "format": "binary",
                 "type": "string"
               },
               {
@@ -552,6 +553,7 @@
             "anyOf": [
               {
                 "contentMediaType": "application/octet-stream",
+                "format": "binary",
                 "type": "string"
               },
               {
@@ -569,6 +571,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -583,6 +586,7 @@
         "properties": {
           "upload": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "Upload",
             "type": "string"
           }
@@ -6472,6 +6476,16 @@
       },
       "JellyfinDiagOut": {
         "properties": {
+          "candidate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JellyfinSeriesCandidate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "configured": {
             "title": "Configured",
             "type": "boolean"
@@ -6488,6 +6502,11 @@
             "title": "Episodes",
             "type": "array"
           },
+          "link_state": {
+            "default": "unmatched",
+            "title": "Link State",
+            "type": "string"
+          },
           "manual_series_id": {
             "anyOf": [
               {
@@ -6498,6 +6517,11 @@
               }
             ],
             "title": "Manual Series Id"
+          },
+          "present_count": {
+            "default": 0,
+            "title": "Present Count",
+            "type": "integer"
           },
           "series_id": {
             "anyOf": [
@@ -6540,6 +6564,22 @@
             ],
             "title": "Summary"
           },
+          "sync_failed_since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sync Failed Since"
+          },
+          "sync_ok": {
+            "default": false,
+            "title": "Sync Ok",
+            "type": "boolean"
+          },
           "synced_at": {
             "anyOf": [
               {
@@ -6558,6 +6598,16 @@
             },
             "title": "Unmatched",
             "type": "array"
+          },
+          "unmatched_count": {
+            "default": 0,
+            "title": "Unmatched Count",
+            "type": "integer"
+          },
+          "watched_count": {
+            "default": 0,
+            "title": "Watched Count",
+            "type": "integer"
           }
         },
         "required": [
@@ -7036,6 +7086,56 @@
           "dest"
         ],
         "title": "JellyfinRename",
+        "type": "object"
+      },
+      "JellyfinSeriesCandidate": {
+        "properties": {
+          "episode_count": {
+            "default": 0,
+            "title": "Episode Count",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "original_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Title"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          },
+          "year_within_one": {
+            "default": false,
+            "title": "Year Within One",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "JellyfinSeriesCandidate",
         "type": "object"
       },
       "JellyfinSeriesHit": {
@@ -9053,6 +9153,18 @@
             ],
             "title": "Tmdb Id"
           },
+          "tmdb_identify_brief": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tmdb Identify Brief"
+          },
           "tmdb_identify_candidates": {
             "anyOf": [
               {
@@ -9567,6 +9679,18 @@
             ],
             "title": "Tmdb Id Confirm"
           },
+          "tmdb_identify_status": {
+            "anyOf": [
+              {
+                "pattern": "^(pending|ignored)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tmdb Identify Status"
+          },
           "year": {
             "anyOf": [
               {
@@ -9584,6 +9708,10 @@
       },
       "MediaShareSummaryOut": {
         "properties": {
+          "has_file": {
+            "title": "Has File",
+            "type": "boolean"
+          },
           "media_id": {
             "title": "Media Id",
             "type": "integer"
@@ -9610,7 +9738,8 @@
           "shared",
           "transfer_active",
           "preparing",
-          "pull_only"
+          "pull_only",
+          "has_file"
         ],
         "title": "MediaShareSummaryOut",
         "type": "object"
@@ -24784,6 +24913,49 @@
           }
         },
         "summary": "Test Film Source Binding",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/v1/media/{media_id}/tmdb-identify-search": {
+      "post": {
+        "description": "Lance une recherche TMDB pour une fiche sans identifiant (sans association \u00b11).",
+        "operationId": "tmdb_identify_search_one_api_v1_media__media_id__tmdb_identify_search_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "media_id",
+            "required": true,
+            "schema": {
+              "title": "Media Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Tmdb Identify Search One",
         "tags": [
           "media"
         ]

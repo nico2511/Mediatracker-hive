@@ -2509,6 +2509,16 @@ table.episodes td {
   vertical-align: middle;
 }
 
+.fiche-jellyfin-body,
+.fiche-fold--jellyfin .fold-body {
+  width: 100%;
+  max-width: none;
+}
+
+.fiche-jellyfin-body .fiche-jellyfin-card {
+  width: 100%;
+}
+
 .jellyfin-bar {
   display: flex;
   flex-wrap: wrap;

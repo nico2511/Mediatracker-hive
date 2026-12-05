@@ -6,17 +6,10 @@ import filmNonSuivi from "../revue/v1_film_non_suivi.json";
 
 const apiMock = vi.hoisted(() => vi.fn());
 
-vi.mock("../api", () => ({
-  api: apiMock,
-  ApiError: class ApiError extends Error {
-    status?: number;
-    constructor(message: string, status?: number) {
-      super(message);
-      this.status = status;
-    }
-  },
-  userFacingApiError: (_e: unknown, f: string) => f,
-}));
+vi.mock("../api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api")>();
+  return { ...actual, api: (...args: unknown[]) => apiMock(...args) };
+});
 vi.mock("../settings", () => ({ fetchSettings: async () => ({ settings: [] }) }));
 vi.mock("../composables/useProgressStream", () => ({ useProgressStream: () => undefined }));
 vi.mock("../composables/useHive", () => ({

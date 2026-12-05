@@ -9,7 +9,10 @@ const apiMock = vi.hoisted(() => vi.fn());
 const pushMock = vi.hoisted(() => vi.fn());
 let current: { media: Record<string, unknown>; items: { seasons: unknown[] } } = filmNonSuivi as never;
 
-vi.mock("../api", () => ({ api: apiMock, userFacingApiError: (_e: unknown, f: string) => f }));
+vi.mock("../api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api")>();
+  return { ...actual, api: (...args: unknown[]) => apiMock(...args) };
+});
 vi.mock("../settings", () => ({ fetchSettings: async () => ({ settings: [] }) }));
 vi.mock("../composables/useProgressStream", () => ({ useProgressStream: () => undefined }));
 vi.mock("vue-router", () => ({
@@ -18,6 +21,7 @@ vi.mock("vue-router", () => ({
   RouterLink: { template: "<a><slot /></a>" },
 }));
 
+import DeleteFicheDialog from "../components/DeleteFicheDialog.vue";
 import MediaDetailView from "../views/MediaDetailView.vue";
 
 function setup(data: unknown, patch: Record<string, unknown> = {}) {
@@ -126,11 +130,17 @@ describe("PR166 — section Suppression et fin du suivi", () => {
     const w = await mountView();
     await w.find("[data-testid='fiche-unfollowed-more'] .action-menu-trigger").trigger("click");
     await flushPromises();
-    await w.findAll("button").find((b) => b.text().trim() === "Supprimer la fiche…")!.trigger("click");
+    const deleteFicheBtn = w
+      .findAll("button.action-menu-rich-btn")
+      .find((b) => b.text().includes("Supprimer la fiche"));
+    expect(deleteFicheBtn?.exists()).toBe(true);
+    await deleteFicheBtn!.trigger("click");
     await flushPromises();
-    const radios = w.findAll("form.dialog input[type=radio]");
-    expect((radios[0].element as HTMLInputElement).checked).toBe(true);
-    await w.find("form.dialog").trigger("submit");
+    const dialog = w.findComponent(DeleteFicheDialog);
+    const radios = dialog.findAll('input[type="radio"]');
+    expect(radios.length).toBeGreaterThanOrEqual(2);
+    expect((radios[0]!.element as HTMLInputElement).checked).toBe(true);
+    await dialog.find("form.dialog").trigger("submit.prevent");
     await flushPromises();
     const del = apiMock.mock.calls.find((c) => c[1]?.method === "DELETE");
     expect(del![0]).toMatch(/\?trash=true$/);
@@ -140,10 +150,14 @@ describe("PR166 — section Suppression et fin du suivi", () => {
     const w2 = await mountView();
     await w2.find("[data-testid='fiche-unfollowed-more'] .action-menu-trigger").trigger("click");
     await flushPromises();
-    await w2.findAll("button").find((b) => b.text().trim() === "Supprimer la fiche…")!.trigger("click");
+    const deleteFicheBtn2 = w2
+      .findAll("button.action-menu-rich-btn")
+      .find((b) => b.text().includes("Supprimer la fiche"));
+    await deleteFicheBtn2!.trigger("click");
     await flushPromises();
-    await w2.findAll("form.dialog input[type=radio]")[1].setValue(true);
-    await w2.find("form.dialog").trigger("submit");
+    const dialog2 = w2.findComponent(DeleteFicheDialog);
+    await dialog2.findAll('input[type="radio"]')[1]!.setValue(true);
+    await dialog2.find("form.dialog").trigger("submit.prevent");
     await flushPromises();
     const del2 = apiMock.mock.calls.find((c) => c[1]?.method === "DELETE");
     expect(del2![0]).toMatch(/\?trash=false$/);

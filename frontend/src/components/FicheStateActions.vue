@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 
 import ActionMenuPopover from "./ActionMenuPopover.vue";
+import ActionMenuRichEntry from "./ActionMenuRichEntry.vue";
 import FicheHideMenuEntry from "./FicheHideMenuEntry.vue";
 import StatusIcon from "./StatusIcon.vue";
 import TrailerPlayerDialog from "./TrailerPlayerDialog.vue";
@@ -356,46 +357,55 @@ function checkedFrom(event: Event): boolean {
             trigger-variant="fiche"
             menu-aria-label="Plus d'actions sur la fiche"
           >
-            <button
+            <ActionMenuRichEntry
               v-if="filmNotYetAvailable"
-              type="button"
-              class="action-menu-item"
-              role="menuitem"
+              icon="refresh"
+              icon-label="Chercher"
+              title="Chercher quand même"
+              description="Lance une recherche malgré l’indisponibilité annoncée."
+              :spin="checking"
               :disabled="checking"
               @click="emit('check')"
-            >
-              <StatusIcon name="refresh" label="Chercher" :spin="checking" /> Chercher quand même
-            </button>
-            <button
+            />
+            <ActionMenuRichEntry
               v-if="showCheckInMore"
-              type="button"
-              class="action-menu-item"
-              role="menuitem"
+              icon="refresh"
+              icon-label="Vérifier"
+              title="Vérifier maintenant"
+              description="Relance la vérification des sources tout de suite."
+              :spin="checking"
               :disabled="checkDisabled"
               @click="emit('check')"
-            >
-              <StatusIcon name="refresh" label="Vérifier" :spin="checking" /> Vérifier maintenant
-            </button>
+            />
             <template v-if="seriesWatchMenu">
-              <button type="button" class="action-menu-item" role="menuitem" @click="emit('watch', { all: true })">
-                Marquer la série comme vue
-              </button>
-              <button
-                type="button"
-                class="action-menu-item"
-                role="menuitem"
+              <ActionMenuRichEntry
+                icon="watched"
+                icon-label="Marquer la série comme vue"
+                title="Marquer la série comme vue"
+                description="Tous les épisodes de la série passent à « vu »."
+                @click="emit('watch', { all: true })"
+              />
+              <ActionMenuRichEntry
+                icon="undo"
+                icon-label="Marquer la série comme non vue"
+                title="Marquer la série comme non vue"
+                description="Remet tous les épisodes de la série en non vus."
                 @click="emit('watch', { all: true, undo: true })"
-              >
-                Marquer la série comme non vue
-              </button>
+              />
             </template>
             <template v-if="!hidden">
               <hr class="action-menu-separator" role="none" />
               <FicheHideMenuEntry @hide="emit('hide')" />
             </template>
-            <button v-if="followed" type="button" class="action-menu-item danger" role="menuitem" @click="emit('unfollow')">
-              Ne plus suivre…
-            </button>
+            <ActionMenuRichEntry
+              v-if="followed"
+              icon="followed"
+              icon-label="Ne plus suivre"
+              title="Ne plus suivre…"
+              description="Arrête le suivi. Les fichiers et l’historique « vu » restent."
+              danger
+              @click="emit('unfollow')"
+            />
           </ActionMenuPopover>
         </p>
         <label v-if="followed && (section ?? 'all') === 'all'" class="switch-line">
