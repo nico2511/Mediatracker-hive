@@ -5,7 +5,7 @@ from __future__ import annotations
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from mediatracker.db.models import HiveFileFingerprint, HiveShareIntent, Setting
+from mediatracker.db.models import HiveFileFingerprint, HiveShareIntent, Media, MediaItem, Setting
 from mediatracker.hive.share_exclusions import list_excluded_ruche_ids
 from mediatracker.hive.transfer_settings import _read_bool
 
@@ -40,6 +40,11 @@ def revoke_share_intent(db: Session, media_item_id: int) -> None:
 
 def item_wants_hive_share(db: Session, media_item_id: int) -> bool:
     """Faut-il empreinter / publier cet épisode (hors cas API ou repartage explicite)."""
+    item = db.get(MediaItem, media_item_id)
+    if item is not None:
+        media = db.get(Media, item.media_id)
+        if media is not None and media.trashed_at is not None:
+            return False
     exclude_all, _ = list_excluded_ruche_ids(db, media_item_id)
     if exclude_all:
         return False
@@ -63,9 +68,7 @@ def abandon_orphan_fingerprint_work(db: Session) -> int:
     if hive_catalog_auto_share_enabled(db):
         return 0
     removed = 0
-    rows = list(
-        db.scalars(select(HiveFileFingerprint).where(HiveFileFingerprint.sha256_hex.is_(None))).all()
-    )
+    rows = list(db.scalars(select(HiveFileFingerprint).where(HiveFileFingerprint.sha256_hex.is_(None))).all())
     for row in rows:
         media_item_id = int(row.media_item_id)
         if not item_wants_hive_share(db, media_item_id):

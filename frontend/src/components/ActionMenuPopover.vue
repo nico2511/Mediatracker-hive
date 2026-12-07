@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { CSSProperties } from "vue";
 import { nextTick, onUnmounted, ref, watch } from "vue";
 
 import StatusIcon from "./StatusIcon.vue";
@@ -34,7 +35,7 @@ type MenuStyle = {
   left: string;
   minWidth: string;
   maxHeight?: string;
-  overflowY?: string;
+  overflowY?: CSSProperties["overflowY"];
 };
 
 const menuStyle = ref<MenuStyle>({ top: "0px", left: "0px", minWidth: "250px" });

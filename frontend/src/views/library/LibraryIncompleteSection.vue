@@ -33,7 +33,7 @@ const {
 
 <template>
 <section
-      v-if="incompletePanelVisible"
+      v-if="incompletePanelVisible && incomplete"
       v-show="activeTab === 'nettoyage'"
       class="library-section panel stack"
       data-incomplete-panel

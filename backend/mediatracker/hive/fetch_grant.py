@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from mediatracker.db.models import HiveFetchGrant
+from mediatracker.db.session import commit_retry
 from mediatracker.hive.access import is_active_member
 from mediatracker.hive.file_serve import LocalFileBinding, resolve_local_file
 from mediatracker.hive.share_exclusions import list_excluded_ruche_ids
@@ -167,6 +168,22 @@ def revoke_fetch_grant_by_id(db: Session, *, grant_id: int, now: datetime) -> bo
     return True
 
 
+def _sqlite_mint_write_lock(db: Session) -> None:
+    """Sérialise le plafond de grants sur SQLite (FOR UPDATE ne suffit pas en WAL multi-connexion).
+
+    Sur le POST fetch-grant, la session a déjà lu (auth pair, fenêtre transfert) : il faut
+    valider ces lectures puis démarrer une transaction IMMEDIATE avant le compteur actif.
+    """
+    bind = db.get_bind()
+    if bind is None or bind.dialect.name != "sqlite":
+        return
+    if db.in_nested_transaction():
+        return
+    if db.in_transaction():
+        commit_retry(db)
+    db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+
+
 def mint_fetch_grant(
     db: Session,
     settings,
@@ -177,6 +194,7 @@ def mint_fetch_grant(
     now: datetime,
     ttl: timedelta = DEFAULT_GRANT_TTL,
 ) -> MintedFetchGrant:
+    _sqlite_mint_write_lock(db)
     purge_expired_grants(db, now=now, ruche_id=ruche_id, requester_id=requester_id)
     if not is_active_member(db, ruche_id=ruche_id, instance_id=requester_id):
         raise FetchGrantDenied("member")

@@ -16,9 +16,10 @@ self.addEventListener("message", (event) => {
   }
 });
 
-self.addEventListener("sync", (event) => {
-  if (event.tag === "mt-follow-queue") {
-    event.waitUntil(
+self.addEventListener("sync", (event: Event) => {
+  const syncEvent = event as ExtendableEvent & { tag: string };
+  if (syncEvent.tag === "mt-follow-queue") {
+    syncEvent.waitUntil(
       self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
         for (const client of clients) {
           client.postMessage({ type: "MT_FLUSH_QUEUE" });

@@ -608,6 +608,44 @@ def test_invalid_grant_header_blocks_peer_auth_fallback(transfer_pair):
         assert ca.get(path, headers=peer_only).status_code in (200, 206)
 
 
+def test_mint_cap_concurrent_http_sqlite_respects_max(transfer_pair, monkeypatch):
+    """Même flux que POST fetch-grant : auth pair sur session ouverte puis mint (pas session neuve)."""
+    monkeypatch.setattr("mediatracker.hive.fetch_grant.MAX_ACTIVE_GRANTS_PER_REQUESTER", 3)
+    app_a, app_b = transfer_pair
+    blob = b"http-conc-" * 700
+    outcomes: list[str] = []
+
+    def _attempt(n: int, ca: TestClient, rid: bytes, file_hexes: list[str]) -> None:
+        fid_hex = file_hexes[n % len(file_hexes)]
+        path, headers = _sign_mint(app_b, rid, fid_hex)
+        resp = ca.post(path, headers=headers)
+        if resp.status_code == 200:
+            outcomes.append("ok")
+        elif resp.status_code == 401:
+            outcomes.append("denied")
+        else:
+            outcomes.append(f"status_{resp.status_code}")
+
+    with TestClient(app_a) as ca, TestClient(app_b) as cb:
+        rid = _setup_pair(app_a, app_b, ca, cb)
+        file_hexes: list[str] = []
+        for index in range(3):
+            _, fid, _ = _seed_file_variant(app_a, rid, blob, tmdb_id=88300 + index)
+            file_hexes.append(fid)
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            list(pool.map(lambda n: _attempt(n, ca, rid, file_hexes), range(5)))
+
+    assert outcomes.count("ok") == 5, outcomes
+    db = app_a.state.session_factory()
+    try:
+        active = db.scalar(
+            select(func.count()).select_from(HiveFetchGrant).where(HiveFetchGrant.revoked_at.is_(None))
+        )
+        assert int(active or 0) == 3
+    finally:
+        db.close()
+
+
 def test_mint_cap_concurrent_sqlite_respects_max(transfer_pair, monkeypatch):
     monkeypatch.setattr("mediatracker.hive.fetch_grant.MAX_ACTIVE_GRANTS_PER_REQUESTER", 3)
     app_a, app_b = transfer_pair

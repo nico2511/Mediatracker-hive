@@ -19,7 +19,6 @@ from mediatracker.integrations.jellyfin_sync import (
     LAST_ERROR,
     LAST_POLL_AT,
     _poll_minutes,
-    apply_webhook,
     jellyfin_settings,
     save_webhook_secret,
     sync_watched_now,
@@ -28,10 +27,10 @@ from mediatracker.integrations.jellyfin_sync import (
 )
 from mediatracker.integrations.jellyfin_webhook_auth import (
     WEBHOOK_TOKEN_HEADER,
-    note_webhook_query_token_usage,
     resolve_webhook_token,
     webhook_token_valid,
 )
+from mediatracker.integrations.jellyfin_webhook_queue import get_jellyfin_webhook_queue
 from mediatracker.integrations.paths import library_path_warnings, parse_path_map, suggest_path_map
 from mediatracker.library.scanner import library_roots
 
@@ -183,6 +182,7 @@ def regenerate_jellyfin_webhook_token(
     moment = datetime.now(timezone.utc)
     secret = secrets.token_urlsafe(32)
     save_webhook_secret(db, request.app.state.settings, secret, moment)
+    get_jellyfin_webhook_queue(request.app).invalidate_secret_cache()
     record_event(db, "jellyfin.webhook_token_regenerated", payload={})
     db.commit()
     return JSONResponse(
@@ -309,29 +309,23 @@ async def jellyfin_webhook(
 ) -> WebhookOut:
     moment = datetime.now(timezone.utc)
     sent, used_query = resolve_webhook_token(x_mediatracker_token, token)
-    expected = webhook_secret(db, request.app.state.settings)
+    queue = get_jellyfin_webhook_queue(request.app)
+    expected = queue.expected_secret(request.app, db)
     if not webhook_token_valid(expected, sent):
+        db.rollback()
         raise Problem(401, "Non autorisé", "Jeton webhook Jellyfin refusé.")
-    if used_query:
-        note_webhook_query_token_usage(db, sent, moment)
     try:
         payload = await request.json()
     except Exception as exc:
+        db.rollback()
         raise Problem(422, "Requête invalide", "Corps JSON attendu.") from exc
     if not isinstance(payload, dict):
+        db.rollback()
         raise Problem(422, "Requête invalide", "Corps JSON attendu.")
-    kind = str(payload.get("NotificationType") or payload.get("Event") or "")
-    scheduled = kind in {"ItemAdded", "ItemUpdated"}
-    if scheduled:
-        from mediatracker.library.identity_sync import schedule_identity_read
-
-        # The body is not an identity source. The worker re-reads the catalog.
-        schedule_identity_read(db, moment)
-    updated = apply_webhook(db, request.app.state.settings, payload, moment)
-    from mediatracker.core.worker_wake import REASON_API_JELLYFIN, wake_worker
-
-    wake_worker(db, request.app.state.settings, REASON_API_JELLYFIN, commit=False)
-    db.commit()
+    db.rollback()
+    if used_query:
+        queue.note_query_token_usage(sent, moment)
+    updated, scheduled = queue.enqueue(request.app, payload, moment)
     return WebhookOut(updated=updated, scheduled=scheduled)
 
 
@@ -387,5 +381,3 @@ def _sync_error(db: Session) -> str | None:
     if row is None or not row.value:
         return None
     return row.value
-
-

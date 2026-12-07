@@ -140,10 +140,10 @@ async function loadStorage() {
   const page = await fetchSettings();
   for (const row of page.settings) {
     if (row.key === "jellyfin_url" && row.value) {
-      jellyfinUrl.value = row.value;
+      jellyfinUrl.value = typeof row.value === "string" ? row.value : String(row.value);
     }
     if (row.key === "jellyfin_path_map" && row.value) {
-      jellyfinMap.value = row.value;
+      jellyfinMap.value = typeof row.value === "string" ? row.value : String(row.value);
     }
   }
 }

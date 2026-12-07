@@ -66,7 +66,7 @@ def main() -> None:
         db = app.state.session_factory()
         try:
             titles = [
-                ("film", "Film exemple 3", 2021, 880033, 8.1, 1240),
+                ("film", "Film exemple 3", 2021, 880033, 8.1, 12_450_678),
                 ("series", "Série exemple 1", 2019, 880011, 7.4, 520),
                 ("film", "Film exemple 4", 2020, 880044, 7.2, 0),
                 ("series", "Série exemple 2", 2018, 880022, None, None),

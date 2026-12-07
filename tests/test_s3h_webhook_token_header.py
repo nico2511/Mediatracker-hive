@@ -3,6 +3,7 @@
 import logging
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from tests.conftest import csrf, login
 
 from mediatracker.db.models import Setting
@@ -12,6 +13,19 @@ from mediatracker.integrations.jellyfin_webhook_auth import (
 )
 
 _WEBHOOK_SECRET = "webhook-secret-value"
+
+
+@pytest.fixture(autouse=True)
+def jellyfin_webhook_immediate(app):
+    app.state.settings = app.state.settings.model_copy(
+        update={"jellyfin_webhook_batch_delay_seconds": 0.0},
+    )
+    from mediatracker.integrations.jellyfin_webhook_queue import bind_jellyfin_webhook_queue
+
+    queue = bind_jellyfin_webhook_queue(app)
+    queue.configure_delay(0.0)
+    yield
+    queue.cancel_timer()
 
 
 def _configure_jellyfin(client) -> None:

@@ -133,7 +133,7 @@ const fichesDeltaLine = computed(() => {
   return `· ${abs} de plus qu'aujourd'hui (${currentFiches.value})`;
 });
 
-const schemaBlocked = computed(() => preview.value && !preview.value.restorable);
+const schemaBlocked = computed(() => Boolean(preview.value && !preview.value.restorable));
 
 const isImportedPreview = computed(() => Boolean(preview.value?.imported));
 
@@ -324,7 +324,7 @@ async function submitRestore() {
   try {
     const report = await api<RestoreReport>(restorePath(dialogSafety.value), {
       method: "POST",
-      json: { confirm: "RESTORE" },
+      body: JSON.stringify({ confirm: "RESTORE" }),
     });
     successReport.value = report;
     dialogPhase.value = "success";

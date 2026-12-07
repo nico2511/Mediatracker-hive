@@ -39,7 +39,11 @@ const unmatchedGroups = computed(() =>
       <p class="actions">
         <button type="button" class="primary" :disabled="busy" @click="identify(group.folders[0])">Identifier</button>
       </p>
-      <div v-if="manual && group.folders.some((folder) => folder.path === manual.path)" class="manual-panel">
+      <div
+        v-if="manual !== null && group.folders.some((folder) => folder.path === manual!.path)"
+        class="manual-panel"
+      >
+        <template v-if="manual">
         <h3>Identification manuelle</h3>
         <form class="inline" @submit.prevent="searchManual">
           <label>
@@ -71,6 +75,7 @@ const unmatchedGroups = computed(() =>
             </button>
           </li>
         </ul>
+        </template>
       </div>
     </article>
     <p v-if="regroup?.unmatched.length" class="hint">Sans fiche suivie : {{ regroup.unmatched.join(" · ") }}</p>

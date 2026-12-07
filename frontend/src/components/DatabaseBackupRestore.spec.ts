@@ -21,4 +21,9 @@ describe("DatabaseBackupRestore", () => {
     expect(css).toContain(".hive-keep");
     expect(css).toContain("max-width: 720px");
   });
+
+  it("envoie confirm RESTORE en JSON au POST restore", () => {
+    const vue = readFileSync(resolve(ROOT, "DatabaseBackupRestore.vue"), "utf8");
+    expect(vue).toContain('body: JSON.stringify({ confirm: "RESTORE" })');
+  });
 });

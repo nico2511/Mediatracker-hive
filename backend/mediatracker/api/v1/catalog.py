@@ -385,7 +385,9 @@ def _get(db: Session, entry_id: int) -> CatalogEntry:
 
 
 def _fiche_index(db: Session) -> tuple[dict[tuple[str, int], int], dict[tuple[str, str, int | None], int]]:
-    rows = list(db.scalars(select(Media).order_by(Media.id)).all())
+    from mediatracker.core.media_hide import media_not_trashed_clause
+
+    rows = list(db.scalars(select(Media).where(media_not_trashed_clause()).order_by(Media.id)).all())
     by_tmdb: dict[tuple[str, int], int] = {}
     by_title: dict[tuple[str, str, int | None], int] = {}
     for row in rows:

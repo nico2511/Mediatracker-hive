@@ -20,7 +20,7 @@ import {
 } from "../metro/planScroll";
 import { exitRowStatsForStation, stationInterior } from "../metro/stationInterior";
 import type { MetroActivityBody, MetroLevel } from "../metro/types";
-import MetroEdgePanel from "./metro/MetroEdgePanel.vue";
+import MetroEdgePanel, { type EdgeDetail } from "./metro/MetroEdgePanel.vue";
 import MetroMapSvg from "./metro/MetroMapSvg.vue";
 import MetroStationPanel from "./metro/MetroStationPanel.vue";
 
@@ -734,9 +734,9 @@ watch(
         <MetroEdgePanel
           v-else-if="level === 2 && selectedEdge"
           :edge="selectedEdge"
-          :origin="graph.stations.find((s) => s.id === selectedEdge.origin)"
-          :dest="graph.stations.find((s) => s.id === selectedEdge.dest)"
-          :detail="body.edge_details[selectedEdge.id]"
+          :origin="graph.stations.find((s) => s.id === selectedEdge!.origin)"
+          :dest="graph.stations.find((s) => s.id === selectedEdge!.dest)"
+          :detail="(body.edge_details[selectedEdge!.id] as EdgeDetail | undefined) ?? undefined"
         />
         <MetroStationPanel
           v-else-if="level === 2 && selectedStation"

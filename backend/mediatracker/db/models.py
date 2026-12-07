@@ -210,6 +210,8 @@ class Media(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     # Masquage réversible : absent des listes et de l'accueil tant que non nul.
     hidden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Corbeille de fiches (doublon écarté) : rétablissable jusqu'à purge_after sur media_duplicate_trash.
+    trashed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     items: Mapped[list["MediaItem"]] = relationship(back_populates="media", cascade="all, delete-orphan")
     seasons: Mapped[list["MediaSeason"]] = relationship(back_populates="media", cascade="all, delete-orphan")
@@ -1304,3 +1306,31 @@ class HiveWantedVolunteer(Base):
         ForeignKey("media_item.id", ondelete="CASCADE"), nullable=False, index=True
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class MediaDuplicateDismissal(Base):
+    """Paire de fiches marquée « garder les deux » (hors liste doublons)."""
+
+    __tablename__ = "media_duplicate_dismissal"
+    __table_args__ = (
+        UniqueConstraint("media_id_low", "media_id_high", name="uq_media_duplicate_dismissal_pair"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    media_id_low: Mapped[int] = mapped_column(ForeignKey("media.id", ondelete="CASCADE"), nullable=False, index=True)
+    media_id_high: Mapped[int] = mapped_column(ForeignKey("media.id", ondelete="CASCADE"), nullable=False, index=True)
+    dismissed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class MediaDuplicateTrash(Base):
+    """Fiche écartée vers la corbeille doublons, avec instantané pour rétablissement."""
+
+    __tablename__ = "media_duplicate_trash"
+    __table_args__ = (UniqueConstraint("loser_id", name="uq_media_duplicate_trash_loser"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    keeper_id: Mapped[int] = mapped_column(ForeignKey("media.id", ondelete="CASCADE"), nullable=False)
+    loser_id: Mapped[int] = mapped_column(ForeignKey("media.id", ondelete="CASCADE"), nullable=False)
+    trashed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    purge_after: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    restore_snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)

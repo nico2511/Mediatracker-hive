@@ -76,6 +76,10 @@ class Settings(BaseSettings):
     # Jellyfin prefix=MediaTracker prefix, separated by ';'. The single prefix stays a fallback.
     jellyfin_path_map: str | None = None
     jellyfin_poll_interval_min: int = 30
+    # Jellyfin webhook plugin: coalesce LAN posts before a single SQLite transaction.
+    jellyfin_webhook_batch_delay_seconds: float = 3.0
+    jellyfin_webhook_batch_max_delay_seconds: float = 15.0
+    jellyfin_webhook_batch_max_payloads: int = 200
     tmdb_read_token: str | None = None
     # Read-only GHCR token. Optional. Used only to compare the published image.
     ghcr_read_token: str | None = None
@@ -189,6 +193,7 @@ class Settings(BaseSettings):
     hive_transfer_recv_bps: int = 0
     hive_transfer_window_start: int = 0
     hive_transfer_window_end: int = 24 * 60
+
     @property
     def session_max_age(self) -> int:
         return self.session_days * 24 * 3600

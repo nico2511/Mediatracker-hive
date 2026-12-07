@@ -14,7 +14,7 @@ export type ActionMenuPopoverStyle = {
   left: string;
   minWidth: string;
   maxHeight?: string;
-  overflowY?: string;
+  overflowY?: "auto";
 };
 
 export function viewportBottomLimit(viewportHeight: number, tabbarTop: number | null): number {

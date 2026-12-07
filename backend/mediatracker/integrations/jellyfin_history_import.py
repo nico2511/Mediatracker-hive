@@ -1166,11 +1166,16 @@ def _find_or_build_media(
 
 
 def _lookup_media(db: Session, line: HistoryLine, media_type: str) -> Media | None:
+    from mediatracker.core.media_hide import media_not_trashed_clause
+
+    visible = media_not_trashed_clause()
     has_provider_ids = (
         line.tmdb_id is not None or bool(line.imdb_id) or line.tvdb_id is not None
     )
     if line.tmdb_id is not None:
-        row = db.scalar(select(Media).where(Media.tmdb_id == line.tmdb_id, Media.type == media_type))
+        row = db.scalar(
+            select(Media).where(Media.tmdb_id == line.tmdb_id, Media.type == media_type, visible)
+        )
         if row is not None:
             if has_provider_ids and not _identity_matches(
                 row, line.tmdb_id, line.tvdb_id, line.imdb_id, [], line.year
@@ -1178,7 +1183,9 @@ def _lookup_media(db: Session, line: HistoryLine, media_type: str) -> Media | No
                 return None
             return row
     if line.tvdb_id is not None:
-        row = db.scalar(select(Media).where(Media.tvdb_id == line.tvdb_id, Media.type == media_type))
+        row = db.scalar(
+            select(Media).where(Media.tvdb_id == line.tvdb_id, Media.type == media_type, visible)
+        )
         if row is not None:
             if has_provider_ids and not _identity_matches(
                 row, line.tmdb_id, line.tvdb_id, line.imdb_id, [], line.year
@@ -1186,7 +1193,9 @@ def _lookup_media(db: Session, line: HistoryLine, media_type: str) -> Media | No
                 return None
             return row
     if line.imdb_id:
-        row = db.scalar(select(Media).where(Media.imdb_id == line.imdb_id, Media.type == media_type))
+        row = db.scalar(
+            select(Media).where(Media.imdb_id == line.imdb_id, Media.type == media_type, visible)
+        )
         if row is not None:
             if line.tvdb_id is not None and row.tvdb_id is not None and row.tvdb_id != line.tvdb_id:
                 return None
@@ -1199,7 +1208,7 @@ def _lookup_media(db: Session, line: HistoryLine, media_type: str) -> Media | No
         return None
     title = line.series_title if media_type == "series" else line.title
     if title:
-        stmt = select(Media).where(Media.type == media_type, Media.title == title)
+        stmt = select(Media).where(Media.type == media_type, Media.title == title, visible)
         if line.year is not None:
             stmt = stmt.where(Media.year == line.year)
         row = db.scalar(stmt.limit(1))

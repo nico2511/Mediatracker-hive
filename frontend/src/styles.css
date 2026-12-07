@@ -3723,6 +3723,11 @@ label.check input,
   color: var(--muted);
   line-height: 1.2;
   min-height: 1.2rem;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tmdb-rating-card-line--placeholder {

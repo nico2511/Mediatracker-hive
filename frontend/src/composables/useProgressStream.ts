@@ -94,6 +94,24 @@ function teardownIfEmpty() {
   }
 }
 
+export function coerceMediaId(raw: unknown): number | null {
+  if (raw == null || raw === "") {
+    return null;
+  }
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) ? raw : null;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return null;
+    }
+    const id = Number(trimmed);
+    return Number.isFinite(id) ? id : null;
+  }
+  return null;
+}
+
 export function useProgressStream(
   onPayload: Listener,
   options: { mediaId?: number | null | Ref<number | null> } = {},
@@ -104,10 +122,9 @@ export function useProgressStream(
       return null;
     }
     if (typeof value === "object" && "value" in value) {
-      const raw = value.value;
-      return raw == null || raw === "" ? null : Number(raw);
+      return coerceMediaId(value.value);
     }
-    return value;
+    return coerceMediaId(value);
   };
 
   const row: Registration = { listener: onPayload, mediaId: resolveMediaId() };

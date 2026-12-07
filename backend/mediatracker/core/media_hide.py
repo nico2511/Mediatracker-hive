@@ -15,7 +15,11 @@ def media_is_visible(media: Media) -> bool:
 
 
 def media_visible_clause() -> ColumnElement[bool]:
-    return Media.hidden_at.is_(None)
+    return Media.hidden_at.is_(None) & Media.trashed_at.is_(None)
+
+
+def media_not_trashed_clause() -> ColumnElement[bool]:
+    return Media.trashed_at.is_(None)
 
 
 def hide_media(media: Media, *, moment: datetime | None = None) -> None:

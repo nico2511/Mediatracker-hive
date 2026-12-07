@@ -118,8 +118,9 @@ watch(
     if (props.hiveEnabled) {
       void fetchHiveMediaSummaries(api, [target.mediaId])
         .then((map) => {
-          if (props.target?.mediaId === target.mediaId) {
-            localHiveSummary.value = map[target.mediaId];
+          const mediaId = target.mediaId;
+          if (mediaId != null && props.target?.mediaId === mediaId) {
+            localHiveSummary.value = map[mediaId];
           }
         })
         .catch(() => {

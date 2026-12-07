@@ -2761,6 +2761,24 @@
         "title": "DiskVolumeOut",
         "type": "object"
       },
+      "DismissIn": {
+        "properties": {
+          "media_id_a": {
+            "title": "Media Id A",
+            "type": "integer"
+          },
+          "media_id_b": {
+            "title": "Media Id B",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "media_id_a",
+          "media_id_b"
+        ],
+        "title": "DismissIn",
+        "type": "object"
+      },
       "DownloadCard": {
         "properties": {
           "episode": {
@@ -10276,6 +10294,24 @@
         "title": "NotifyEventOut",
         "type": "object"
       },
+      "PairIn": {
+        "properties": {
+          "keeper_id": {
+            "title": "Keeper Id",
+            "type": "integer"
+          },
+          "loser_id": {
+            "title": "Loser Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "keeper_id",
+          "loser_id"
+        ],
+        "title": "PairIn",
+        "type": "object"
+      },
       "PasswordChangeIn": {
         "properties": {
           "current_password": {
@@ -15049,6 +15085,31 @@
           "items"
         ],
         "title": "TokenPage",
+        "type": "object"
+      },
+      "TrashConfirmIn": {
+        "properties": {
+          "confirm": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Confirm",
+            "type": "string"
+          },
+          "keeper_id": {
+            "title": "Keeper Id",
+            "type": "integer"
+          },
+          "loser_id": {
+            "title": "Loser Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "keeper_id",
+          "loser_id",
+          "confirm"
+        ],
+        "title": "TrashConfirmIn",
         "type": "object"
       },
       "TrashList": {
@@ -23395,6 +23456,307 @@
           }
         },
         "summary": "Delete Media Bulk",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/v1/media/duplicates": {
+      "get": {
+        "operationId": "duplicates_list_api_v1_media_duplicates_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Duplicates List",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/v1/media/duplicates/compare": {
+      "get": {
+        "operationId": "duplicates_compare_api_v1_media_duplicates_compare_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "left_id",
+            "required": true,
+            "schema": {
+              "title": "Left Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "right_id",
+            "required": true,
+            "schema": {
+              "title": "Right Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Duplicates Compare",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/v1/media/duplicates/dismiss": {
+      "post": {
+        "operationId": "duplicates_dismiss_api_v1_media_duplicates_dismiss_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DismissIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Duplicates Dismiss",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/v1/media/duplicates/preview": {
+      "post": {
+        "operationId": "duplicates_preview_api_v1_media_duplicates_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Duplicates Preview",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/v1/media/duplicates/summary": {
+      "get": {
+        "operationId": "duplicates_summary_api_v1_media_duplicates_summary_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Duplicates Summary",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/v1/media/duplicates/trash": {
+      "get": {
+        "operationId": "duplicates_trash_list_api_v1_media_duplicates_trash_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Duplicates Trash List",
+        "tags": [
+          "media"
+        ]
+      },
+      "post": {
+        "operationId": "duplicates_trash_api_v1_media_duplicates_trash_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrashConfirmIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Duplicates Trash",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/v1/media/duplicates/trash/{loser_id}/restore-preview": {
+      "get": {
+        "operationId": "duplicates_restore_preview_api_v1_media_duplicates_trash__loser_id__restore_preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loser_id",
+            "required": true,
+            "schema": {
+              "title": "Loser Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Duplicates Restore Preview",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/v1/media/duplicates/{loser_id}/restore": {
+      "post": {
+        "operationId": "duplicates_restore_api_v1_media_duplicates__loser_id__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loser_id",
+            "required": true,
+            "schema": {
+              "title": "Loser Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Duplicates Restore",
         "tags": [
           "media"
         ]

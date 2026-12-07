@@ -18,6 +18,7 @@ from mediatracker.api.v1 import (
     links,
     maintenance,
     media,
+    media_duplicates,
     metadata,
     metro,
     providers,
@@ -47,6 +48,7 @@ router.include_router(task_runs.router)
 router.include_router(metro.router)
 router.include_router(images.router)
 router.include_router(ha.router)
+router.include_router(media_duplicates.router)
 router.include_router(media.router)
 router.include_router(source_bindings.router, prefix="/media")
 router.include_router(catalog.router)

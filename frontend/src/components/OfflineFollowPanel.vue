@@ -170,7 +170,7 @@ const lastTryLabel = computed(() => {
             danger: row.outcome === 'not_found',
           }"
         />
-        {{ resultBadge(row) }}
+        {{ resultBadge(row.outcome) }}
       </li>
     </ul>
     <ul class="offline-sync-list">
@@ -181,7 +181,7 @@ const lastTryLabel = computed(() => {
           <p class="hint">{{ mediaKind(row.item.type) }} · ID {{ row.item.tmdb_id }}</p>
           <p v-if="row.outcome === 'not_found'" class="hint">aucun {{ mediaKind(row.item.type) }} TMDB avec cet ID</p>
         </div>
-        <span class="offline-sync-pill" :class="row.outcome">{{ resultBadge(row) }}</span>
+        <span class="offline-sync-pill" :class="row.outcome">{{ resultBadge(row.outcome) }}</span>
         <div class="offline-sync-actions">
           <router-link v-if="row.mediaId" class="link-button" :to="`/medias/${row.mediaId}`">Fiche</router-link>
           <template v-if="row.outcome === 'not_found'">

@@ -14,7 +14,7 @@ from mediatracker.db.models import Setting
 WEBHOOK_TOKEN_HEADER = "X-MediaTracker-Token"
 WEBHOOK_QUERY_TOKEN_LAST_AT = "jellyfin.webhook_query_token_last_at"
 _QUERY_WARN_INTERVAL = timedelta(hours=1)
-_QUERY_PERSIST_INTERVAL = timedelta(minutes=10)
+_QUERY_PERSIST_INTERVAL = timedelta(minutes=1)
 _QUERY_WARNING_TTL = timedelta(days=7)
 
 _LOG = logging.getLogger("mediatracker.integrations.jellyfin_webhook")

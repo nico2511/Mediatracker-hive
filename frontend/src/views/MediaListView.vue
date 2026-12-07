@@ -25,6 +25,7 @@ import {
 import { hiveBadgesFromMediaSummary, type HiveMediaSummary } from "../hive/hiveBadges";
 import HiveCardShareMenuButton from "../components/HiveCardShareMenuButton.vue";
 import TmdbIdentifyPanel from "../components/TmdbIdentifyPanel.vue";
+import MediaDuplicatesPanel from "../components/MediaDuplicatesPanel.vue";
 import { hiveMediaSummaryLimit } from "../clientConstants";
 import { fetchHiveMediaSummaries, releaseLoadingThenRefreshHive } from "../media/hiveMediaSummaries";
 import { tmdbBackdropSrc, tmdbPosterSrc } from "../tmdbImages";
@@ -64,6 +65,7 @@ interface MediaRow {
   tmdb_identify_status?: string | null;
   tmdb_identify_brief?: import("../tmdbIdentify/types").TmdbIdentifyBrief | null;
   tmdb_vote_average?: number | null;
+  tmdb_vote_count?: number | null;
   hidden_at?: string | null;
 }
 
@@ -107,11 +109,12 @@ const ORIGIN_FILTER_HELP = {
   jellyfin_import: "Fiches issues de l'import historique Jellyfin.",
   identification: "Fiches créées par l'identification des dossiers bibliothèque.",
   tmdb_pending: "Fiches Jellyfin sans identifiant TMDB (à valider manuellement).",
+  duplicates: "Fiches signalées comme doublons possibles (comparaison manuelle).",
 };
 type FollowFilter = "all" | "followed" | "unfollowed";
 type WatchFilter = "all" | "watched" | "in_progress" | "unwatched";
 type TypeFilter = "all" | "film" | "series";
-type OriginFilter = "all" | "user" | "jellyfin_import" | "identification" | "tmdb_pending";
+type OriginFilter = "all" | "user" | "jellyfin_import" | "identification" | "tmdb_pending" | "duplicates";
 
 const route = useRoute();
 const router = useRouter();
@@ -209,10 +212,14 @@ function matchesOriginFilter(item: MediaRow): boolean {
     }
     return status === "pending" || status === "no_results" || status === "no_token" || status === "ignored";
   }
+  if (mode === "duplicates") {
+    return true;
+  }
   return itemOrigin(item) === mode;
 }
 
 const tmdbIdentifyMode = computed(() => originFilter.value === "tmdb_pending");
+const duplicatesMode = computed(() => originFilter.value === "duplicates");
 
 const tmdbOwnerByTmdbId = computed(() => {
   const map: Record<string, string> = {};
@@ -237,7 +244,7 @@ const visible = computed(() => {
     if (filter.value === "hidden") {
       return Boolean(item.hidden_at);
     }
-    if (filter.value !== "hidden" && item.hidden_at) {
+    if (item.hidden_at) {
       return false;
     }
     if (filter.value === "available" && item.availability !== "available") {
@@ -367,7 +374,8 @@ function readFiltersFromRoute(): void {
     rawOrigine === "user" ||
     rawOrigine === "jellyfin_import" ||
     rawOrigine === "identification" ||
-    rawOrigine === "tmdb_pending"
+    rawOrigine === "tmdb_pending" ||
+    rawOrigine === "duplicates"
   ) {
     originFilter.value = rawOrigine;
   }
@@ -400,6 +408,8 @@ const activeFilterChips = computed(() => {
     chips.push({ key: "origin", label: "Identifiés bibliothèque" });
   } else if (originFilter.value === "tmdb_pending") {
     chips.push({ key: "origin", label: "À identifier TMDB" });
+  } else if (originFilter.value === "duplicates") {
+    chips.push({ key: "origin", label: "Doublons" });
   }
   return chips;
 });
@@ -516,6 +526,12 @@ watch(density, (value) => {
   persistDensity(value);
 });
 
+watch(originFilter, (next, prev) => {
+  if (next === "duplicates" || prev === "duplicates") {
+    void reload();
+  }
+});
+
 function scheduleHiveSummaryRefresh() {
   if (!hiveEnabled.value || loading.value || !items.value.length) {
     if (!hiveEnabled.value || !items.value.length) {
@@ -630,8 +646,12 @@ async function reload() {
   const hadSnapshot = applyMediaListSnapshot();
   loading.value = true;
   loadingCount.value = items.value.length;
-  const extraParams =
-    filter.value === "hidden" ? { include_hidden: "true" } : undefined;
+  const extraParams: Record<string, string> | undefined =
+    filter.value === "hidden"
+      ? { include_hidden: "true" }
+      : originFilter.value === "duplicates"
+        ? { origin: "duplicates" }
+        : undefined;
   try {
     const all = await fetchAllMediaPages<MediaRow>(
       (path: string) => api(path),
@@ -1084,6 +1104,7 @@ onMounted(async () => {
             <option value="jellyfin_import">Import Jellyfin</option>
             <option value="identification">Identifiés bibliothèque</option>
             <option value="tmdb_pending">À identifier TMDB</option>
+            <option value="duplicates">Doublons</option>
           </select>
         </label>
         <button type="button" class="linkish media-library-reset" @click="resetAdvancedFilters">Réinitialiser</button>
@@ -1141,6 +1162,7 @@ onMounted(async () => {
             <option value="jellyfin_import">Import Jellyfin</option>
             <option value="identification">Identifiés bibliothèque</option>
             <option value="tmdb_pending">À identifier TMDB</option>
+            <option value="duplicates">Doublons</option>
           </select>
         </label>
         <label class="media-library-panel-sort">
@@ -1192,8 +1214,10 @@ onMounted(async () => {
       @reload="void reload()"
     />
 
+    <MediaDuplicatesPanel v-if="duplicatesMode" />
+
     <MediaLibraryBulkSelectionBar
-      v-if="selecting && visible.length && !tmdbIdentifyMode"
+      v-if="selecting && visible.length && !tmdbIdentifyMode && !duplicatesMode"
       variant="top"
       :selected-count="selectedCount"
       :visible-count="visible.length"
@@ -1209,7 +1233,7 @@ onMounted(async () => {
     />
 
     <div
-      v-if="visible.length && !tmdbIdentifyMode"
+      v-if="visible.length && !tmdbIdentifyMode && !duplicatesMode"
       class="poster-grid pc-grid media-library-grid"
       :class="{ 'pc-grid--dense': density === 'dense', 'media-library-grid--selecting': selecting }"
     >
@@ -1247,7 +1271,10 @@ onMounted(async () => {
             <template v-if="item.year">{{ item.year }}</template>
             <template v-if="item.year"> · </template>{{ mediaKind(item.type) }}
           </span>
-          <TmdbRatingCardLine :vote-average="item.tmdb_vote_average" />
+          <TmdbRatingCardLine
+            :vote-average="item.tmdb_vote_average"
+            :vote-count="item.tmdb_vote_count"
+          />
           <span class="media-library-status icon-line" :class="`tone-${mediaBadge(item).name}`">
             <span class="media-library-status-dot" aria-hidden="true"></span>
             {{ mediaBadge(item).label }}

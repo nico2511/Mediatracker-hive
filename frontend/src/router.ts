@@ -14,6 +14,7 @@ import LoginView from "./views/LoginView.vue";
 import SetupView from "./views/SetupView.vue";
 import MediaDetailView from "./views/MediaDetailView.vue";
 import MediaListView from "./views/MediaListView.vue";
+import MediaDuplicatesCompareView from "./views/MediaDuplicatesCompareView.vue";
 import SettingsLayout from "./views/settings/SettingsLayout.vue";
 import SettingsIndexView from "./views/settings/SettingsIndexView.vue";
 import SettingsSectionView from "./views/settings/SettingsSectionView.vue";
@@ -46,6 +47,7 @@ const router = createRouter({
         { path: "decouvrir", component: DiscoverView, meta: { immersive: true, mobileOnly: true } },
         { path: "suivre", component: FollowView },
         { path: "medias", component: MediaListView },
+        { path: "medias/doublons/comparer", component: MediaDuplicatesCompareView },
         { path: "nouveautes/series", component: TmdbCatalogView, props: { mediaType: "series" } },
         { path: "nouveautes/films", component: TmdbCatalogView, props: { mediaType: "film" } },
         { path: "medias/:id", component: MediaDetailView },

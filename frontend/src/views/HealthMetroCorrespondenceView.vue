@@ -4,7 +4,7 @@ import { RouterLink, useRoute } from "vue-router";
 
 import { api, userFacingApiError } from "../api";
 import type { MetroActivityBody } from "../metro/types";
-import MetroEdgePanel from "./metro/MetroEdgePanel.vue";
+import MetroEdgePanel, { type EdgeDetail } from "./metro/MetroEdgePanel.vue";
 
 const route = useRoute();
 const body = ref<MetroActivityBody | null>(null);
@@ -36,9 +36,9 @@ onMounted(async () => {
     <MetroEdgePanel
       v-else-if="edge && body"
       :edge="edge"
-      :origin="graph?.stations.find((s) => s.id === edge.origin)"
-      :dest="graph?.stations.find((s) => s.id === edge.dest)"
-      :detail="(body.edge_details[edge.id] as any) ?? undefined"
+      :origin="graph?.stations.find((s) => s.id === edge!.origin)"
+      :dest="graph?.stations.find((s) => s.id === edge!.dest)"
+      :detail="(body.edge_details[edge.id] as EdgeDetail | undefined) ?? undefined"
     />
   </section>
 </template>

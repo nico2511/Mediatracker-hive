@@ -1053,6 +1053,14 @@ def list_media(
         stmt = stmt.where(media_visible_clause())
     if origin == "identification":
         stmt = stmt.where(Media.follow_origin == "identification")
+    if origin == "duplicates":
+        from mediatracker.media.duplicates.detect import media_ids_in_duplicate_groups
+
+        dup_ids = media_ids_in_duplicate_groups(db)
+        if dup_ids:
+            stmt = stmt.where(Media.id.in_(dup_ids))
+        else:
+            stmt = stmt.where(Media.id < 0)
     if identify_status:
         from mediatracker.core.tmdb.identify import normalize_identify_status
 

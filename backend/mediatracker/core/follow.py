@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from mediatracker.config import Settings
 from mediatracker.core.selection import LANGUAGES, QUALITIES
 from mediatracker.core.tmdb import token as tmdb_token
-from mediatracker.db.models import Download, Media, MediaItem, Setting
+from mediatracker.db.models import Download, Media, MediaDuplicateTrash, MediaItem, Setting
 from mediatracker.events import record_event
 from mediatracker.integrations.tmdb import TmdbError, TmdbTitle, borrow_tmdb, parse_tmdb_url
 
@@ -130,6 +130,33 @@ def _apply_auto_catch_up(row: Media, policy: str, moment: datetime) -> None:
         row.next_source_poll_at = moment
 
 
+def _resolve_follow_target_for_tmdb(db: Session, *, tmdb_id: int, media_type: str) -> Media | None:
+    """Ignore les fiches en corbeille ; vise la fiche conservée si le doublon y est seulement."""
+    rows = list(
+        db.scalars(select(Media).where(Media.tmdb_id == tmdb_id, Media.type == media_type).order_by(Media.id)).all()
+    )
+    if not rows:
+        return None
+    for row in rows:
+        if row.trashed_at is None:
+            return row
+    for row in rows:
+        if row.trashed_at is None:
+            continue
+        trash = db.scalar(select(MediaDuplicateTrash).where(MediaDuplicateTrash.loser_id == row.id))
+        if trash is None:
+            continue
+        keeper = db.get(Media, trash.keeper_id)
+        if keeper is not None and keeper.trashed_at is None:
+            return keeper
+    raise FollowError(
+        409,
+        "Corbeille doublons",
+        "La fiche pour cet identifiant TMDB est en corbeille. Rétablissez-la depuis "
+        "Réglages › Corbeille › Fiches ou suivez d'abord la fiche conservée.",
+    )
+
+
 def _follow_create(db: Session, secret_key: str, body: FollowInput) -> tuple[Media, list[MediaItem]]:
     """Create or reactivate a followed fiche (POST /media, catalog, HA)."""
     tmdb_id, url_type = resolve_ref(body)
@@ -142,8 +169,14 @@ def _follow_create(db: Session, secret_key: str, body: FollowInput) -> tuple[Med
     pref_quality, pref_language = resolve_follow_preferences(db, body)
     moment = datetime.now(timezone.utc)
     if tmdb_id is not None:
-        existing = db.scalar(select(Media).where(Media.tmdb_id == tmdb_id, Media.type == media_type))
+        existing = _resolve_follow_target_for_tmdb(db, tmdb_id=tmdb_id, media_type=media_type)
         if existing is not None:
+            if existing.trashed_at is not None:
+                raise FollowError(
+                    409,
+                    "Corbeille doublons",
+                    "Cette fiche est en corbeille et ne peut pas être suivie.",
+                )
             if existing.followed:
                 raise FollowError(409, "Conflit", "Ce média est déjà suivi.")
             existing.followed = True
@@ -254,6 +287,12 @@ def _follow_create(db: Session, secret_key: str, body: FollowInput) -> tuple[Med
 
 def _follow_existing_fiche(db: Session, media: Media, body: FollowInput) -> tuple[Media, list[MediaItem]]:
     """Follow an existing fiche (POST /media/{id}/follow)."""
+    if media.trashed_at is not None:
+        raise FollowError(
+            409,
+            "Corbeille doublons",
+            "Cette fiche est en corbeille et ne peut pas être suivie.",
+        )
     if media.followed:
         raise FollowError(409, "Conflit", "Ce média est déjà suivi.")
     policy = body.new_episode_policy or default_policy(db)

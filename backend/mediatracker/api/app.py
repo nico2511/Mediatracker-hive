@@ -147,7 +147,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         from mediatracker.integrations.jellyfin_db_sessions import purge_stale_sessions
 
         purge_stale_sessions(Path(app.state.settings.config_dir))
+        from mediatracker.integrations.jellyfin_webhook_queue import bind_jellyfin_webhook_queue
+
+        bind_jellyfin_webhook_queue(app)
         yield
+        from mediatracker.integrations.jellyfin_webhook_queue import get_jellyfin_webhook_queue
+
+        get_jellyfin_webhook_queue(app).drain(app)
         from mediatracker.core.outbound_http import shutdown_outbound_integrations
 
         shutdown_outbound_integrations()

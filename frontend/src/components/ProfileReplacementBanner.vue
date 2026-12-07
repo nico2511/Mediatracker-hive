@@ -33,7 +33,7 @@ async function replace() {
     await api(`/api/v1/items/${props.itemId}/profile-replacement/replace`, { method: "POST" });
     emit("changed");
   } catch (exc) {
-    error.value = exc instanceof ApiError ? userFacingApiError(exc) : "Remplacement impossible.";
+    error.value = exc instanceof ApiError ? userFacingApiError(exc, "Remplacement impossible.") : "Remplacement impossible.";
   } finally {
     busy.value = false;
   }
@@ -49,7 +49,7 @@ async function dismiss() {
     await api(`/api/v1/items/${props.itemId}/profile-replacement/dismiss`, { method: "POST" });
     emit("changed");
   } catch (exc) {
-    error.value = exc instanceof ApiError ? userFacingApiError(exc) : "Action impossible.";
+    error.value = exc instanceof ApiError ? userFacingApiError(exc, "Action impossible.") : "Action impossible.";
   } finally {
     busy.value = false;
   }

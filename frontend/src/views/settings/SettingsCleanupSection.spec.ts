@@ -54,6 +54,9 @@ function defaultApi(url: string) {
   if (url === "/api/v1/trash") {
     return { items: [], trash_bytes: 0, reclaimed_bytes: 0 };
   }
+  if (url === "/api/v1/media/duplicates/trash") {
+    return { items: [], count: 0 };
+  }
   if (url === "/api/v1/storage") {
     return {
       media_dir: "/data/media",
@@ -96,6 +99,8 @@ describe("Réglages — section Corbeille", () => {
     const wrapper = mountCorbeille();
     await flushPromises();
     expect(wrapper.find("[data-testid=corbeille-bloc-contenu]").exists()).toBe(true);
+    expect(wrapper.find("[data-testid=corbeille-tab-fichiers]").exists()).toBe(true);
+    expect(wrapper.find("[data-testid=corbeille-tab-fiches]").exists()).toBe(true);
     expect(wrapper.find("[data-testid=corbeille-bloc-duree]").exists()).toBe(true);
     expect(wrapper.find("[data-testid=corbeille-bloc-durees-fixes]").exists()).toBe(true);
     expect(wrapper.find("[data-testid=corbeille-bloc-auto-delete]").exists()).toBe(true);

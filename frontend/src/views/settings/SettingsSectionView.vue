@@ -28,6 +28,7 @@ import {
   type QualityProfileLike,
 } from "../../profileFallback";
 import { useServiceStatus } from "../../composables/useServiceStatus";
+import MediaFicheTrashPanel from "../../components/MediaFicheTrashPanel.vue";
 import SettingsTmdbCatalogSection from "./SettingsTmdbCatalogSection.vue";
 import { sectionBySlug, SETTINGS_SECTION_SLUGS } from "./sections";
 
@@ -265,6 +266,8 @@ const previewDue = ref<PreviewFile[]>([]);
 const previewUpcoming = ref<PreviewFile[]>([]);
 const trashItems = ref<TrashItem[]>([]);
 const trashBytes = ref(0);
+const corbeilleContentTab = ref<"files" | "fiches">("files");
+const mediaFicheTrashCount = ref(0);
 const reclaimedBytes = ref(0);
 const diskMinGb = ref<number | undefined>(undefined);
 const backupKeep = ref<number | undefined>(undefined);
@@ -492,6 +495,7 @@ async function loadSectionData(slug: string) {
     case "corbeille":
       await loadStorage();
       await loadTrash();
+      await loadMediaFicheTrashCount();
       await loadFixedRetentionDays();
       await loadCleanupMigrationBanner();
       break;
@@ -873,6 +877,15 @@ async function loadTrash() {
   trashItems.value = body.items;
   trashBytes.value = body.trash_bytes;
   reclaimedBytes.value = body.reclaimed_bytes;
+}
+
+async function loadMediaFicheTrashCount() {
+  try {
+    const body = await api<{ items: unknown[]; count?: number }>("/api/v1/media/duplicates/trash");
+    mediaFicheTrashCount.value = body.count ?? body.items.length;
+  } catch {
+    mediaFicheTrashCount.value = 0;
+  }
 }
 
 async function restoreTrash(id: number) {
@@ -2332,32 +2345,58 @@ async function saveProfileFallback() {
 
       <article class="panel stack" data-testid="corbeille-bloc-contenu">
         <h3 class="settings-subsection-title">Contenu</h3>
-        <p v-if="cleanupError && lastSavedCorbeilleBlock === 'contenu'" class="error">{{ cleanupError }}</p>
-        <p v-if="cleanupMessage && lastSavedCorbeilleBlock === 'contenu'" class="settings-saved">{{ cleanupMessage }}</p>
-        <p class="hint" data-testid="trash-summary">
-          En corbeille : {{ trashItems.length }} fichier(s), {{ formatBytes(trashBytes) }}.
-          Espace repris après purge : {{ formatBytes(reclaimedBytes) }}.
-        </p>
-        <p class="actions">
+        <div class="segment-toggle" role="tablist" aria-label="Type de corbeille">
           <button
             type="button"
-            class="danger"
-            data-testid="empty-trash"
-            :disabled="trashItems.length === 0"
-            @click="emptyTrash"
+            role="tab"
+            data-testid="corbeille-tab-fichiers"
+            :aria-pressed="corbeilleContentTab === 'files'"
+            @click="corbeilleContentTab = 'files'"
           >
-            Vider la corbeille
+            Fichiers ({{ trashItems.length }})
           </button>
-        </p>
-        <ul>
-          <li v-for="item in trashItems" :key="item.id" class="row">
-            <span>{{ item.label }} · {{ formatBytes(item.size) }} · {{ item.reason }}</span>
-            <span class="actions">
-              <button type="button" @click="restoreTrash(item.id)">Restaurer</button>
-              <button type="button" class="danger" @click="purgeTrash(item)">Supprimer</button>
-            </span>
-          </li>
-        </ul>
+          <button
+            type="button"
+            role="tab"
+            data-testid="corbeille-tab-fiches"
+            :aria-pressed="corbeilleContentTab === 'fiches'"
+            @click="corbeilleContentTab = 'fiches'"
+          >
+            Fiches ({{ mediaFicheTrashCount }})
+          </button>
+        </div>
+        <template v-if="corbeilleContentTab === 'files'">
+          <p v-if="cleanupError && lastSavedCorbeilleBlock === 'contenu'" class="error">{{ cleanupError }}</p>
+          <p v-if="cleanupMessage && lastSavedCorbeilleBlock === 'contenu'" class="settings-saved">{{ cleanupMessage }}</p>
+          <p class="hint" data-testid="trash-summary">
+            En corbeille : {{ trashItems.length }} fichier(s), {{ formatBytes(trashBytes) }}.
+            Espace repris après purge : {{ formatBytes(reclaimedBytes) }}.
+          </p>
+          <p class="actions">
+            <button
+              type="button"
+              class="danger"
+              data-testid="empty-trash"
+              :disabled="trashItems.length === 0"
+              @click="emptyTrash"
+            >
+              Vider la corbeille
+            </button>
+          </p>
+          <ul>
+            <li v-for="item in trashItems" :key="item.id" class="row">
+              <span>{{ item.label }} · {{ formatBytes(item.size) }} · {{ item.reason }}</span>
+              <span class="actions">
+                <button type="button" @click="restoreTrash(item.id)">Restaurer</button>
+                <button type="button" class="danger" @click="purgeTrash(item)">Supprimer</button>
+              </span>
+            </li>
+          </ul>
+        </template>
+        <MediaFicheTrashPanel
+          v-else
+          @count-change="(n) => (mediaFicheTrashCount = n)"
+        />
       </article>
 
       <article class="panel stack" data-testid="corbeille-bloc-duree">

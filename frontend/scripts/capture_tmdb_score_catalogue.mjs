@@ -46,10 +46,16 @@ function runSeed() {
 }
 
 function startUvicorn() {
-  return spawn(
-    "python3",
-    ["-m", "uvicorn", "mediatracker.api.app:app", "--host", "127.0.0.1", "--port", String(apiPort)],
-    {
+  const py = `
+import sys
+sys.path.insert(0, ${JSON.stringify(`${root}/backend`)})
+sys.path.insert(0, ${JSON.stringify(root)})
+from tests.fastapi_otel_testclient_compat import patch_fastapi_otel_log_compat
+patch_fastapi_otel_log_compat()
+import uvicorn
+uvicorn.run("mediatracker.api.app:app", host="127.0.0.1", port=${apiPort}, log_level="warning")
+`.trim();
+  return spawn("python3", ["-c", py], {
       cwd: root,
       env: {
         ...childEnv,
@@ -100,7 +106,12 @@ async function waitProofSelector(page, selector, label) {
   await loc.scrollIntoViewIfNeeded({ timeout: 30_000 }).catch(() => undefined);
   await loc.waitFor({ state: "visible", timeout: 30_000 });
   const text = (await loc.textContent())?.trim() ?? "";
-  if (!text.includes("★") && !/TMDB\s+\d/.test(text)) {
+  const cartesVotes = selector.includes("tmdb-rating-card-line");
+  if (cartesVotes) {
+    if (!text.includes("★") || !/votes?/.test(text)) {
+      throw new Error(`Élément de preuve invalide pour ${label} (${selector}) : « ${text} »`);
+    }
+  } else if (!text.includes("★") && !/TMDB\s+\d/.test(text)) {
     throw new Error(`Élément de preuve invalide pour ${label} (${selector}) : « ${text} »`);
   }
   return loc;
@@ -152,6 +163,25 @@ async function main() {
         await captureRoute(page, route, name, width, proof, scrollTo);
       }
     }
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${appUrl}/medias`, { waitUntil: "domcontentloaded", timeout: 60_000 });
+    const firstCard = page.locator(".media-library-grid .pc-card").first();
+    await firstCard.waitFor({ state: "visible", timeout: 30_000 });
+    const ratingLine = firstCard.locator(".tmdb-rating-card-line");
+    await ratingLine.waitFor({ state: "visible" });
+    const noOverflow = await ratingLine.evaluate((el) => {
+      const host = el.closest(".pc-meta") ?? el.parentElement;
+      if (!host) {
+        return false;
+      }
+      return el.scrollWidth <= host.clientWidth + 1;
+    });
+    if (!noOverflow) {
+      throw new Error("La ligne TMDB déborde de la méta carte à 390 px.");
+    }
+    await firstCard.screenshot({ path: path.join(outDir, "score-cartes-votes-etroite-390.png") });
+    console.log(`saved ${path.join(outDir, "score-cartes-votes-etroite-390.png")}`);
     await page.close();
   } finally {
     await browser.close();

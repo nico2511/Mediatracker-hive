@@ -21,7 +21,10 @@ class CatalogListResult:
 
 def followed_index(db: Session) -> tuple[set[tuple[str, int]], set[tuple[str, str, int | None]]]:
     rows = db.execute(
-        select(Media.type, Media.tmdb_id, Media.title, Media.year).where(Media.followed.is_(True))
+        select(Media.type, Media.tmdb_id, Media.title, Media.year).where(
+            Media.followed.is_(True),
+            Media.trashed_at.is_(None),
+        )
     ).all()
     by_tmdb = {(media_type, tmdb_id) for media_type, tmdb_id, _title, _year in rows if tmdb_id}
     by_title = {(media_type, fold_title(title), year) for media_type, _tmdb, title, year in rows}
@@ -135,9 +138,7 @@ def _followed_clause(
     if by_tmdb:
         parts.append(tuple_(CatalogEntry.media_type, CatalogEntry.tmdb_id).in_(list(by_tmdb)))
     if by_title:
-        parts.append(
-            tuple_(CatalogEntry.media_type, CatalogEntry.title_folded, CatalogEntry.year).in_(list(by_title))
-        )
+        parts.append(tuple_(CatalogEntry.media_type, CatalogEntry.title_folded, CatalogEntry.year).in_(list(by_title)))
     matched = or_(*parts)
     return matched if want else ~matched
 

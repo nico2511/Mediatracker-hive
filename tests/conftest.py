@@ -59,6 +59,7 @@ def sparse_payload_alloc_bytes(path: Path) -> int:
     st = path.stat()
     return int(getattr(st, "st_blocks", 0)) * 512
 
+
 # Clé factice : débloque les sources gated AllDebrid sans réseau (voir #232).
 # < 20 caractères : le scan-secrets refuse les littéraux `*_api_key="..."` trop longs.
 FICTIVE_ALLDEBRID_API_KEY = "fictive-adb-tst-k"
@@ -79,6 +80,7 @@ def connect_alldebrid_for_tests(app) -> None:
         db.commit()
     finally:
         db.close()
+
 
 _REAL_GETADDRINFO = socket.getaddrinfo
 
@@ -141,6 +143,23 @@ def secret_key_env(monkeypatch):
 def no_real_tmdb_in_tests(monkeypatch):
     """Les tests ne doivent jamais appeler TMDB réel, même si TMDB_READ_TOKEN est défini."""
     monkeypatch.delenv("TMDB_READ_TOKEN", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def jellyfin_test_stub(monkeypatch):
+    """Stub Jellyfin + blocage jellyfin.local pour tous les tests."""
+    from tests.jellyfin_stub import install_jellyfin_stub
+
+    install_jellyfin_stub(monkeypatch)
+
+
+@pytest.fixture
+def jellyfin_stub_calls():
+    """Compteurs du client Jellyfin factice (réinitialisés par test)."""
+    from tests.jellyfin_stub import StubJellyfinClient, reset_jellyfin_stub_calls
+
+    reset_jellyfin_stub_calls()
+    return StubJellyfinClient.calls
 
 
 @pytest.fixture

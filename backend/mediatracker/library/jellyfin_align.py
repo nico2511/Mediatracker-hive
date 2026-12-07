@@ -471,9 +471,12 @@ def cached_for_local_path(db: Session, path: Path) -> JellyfinLibraryItem | None
 
 
 def media_for_cache(db: Session, cached: JellyfinLibraryItem) -> Media | None:
+    from mediatracker.core.media_hide import media_not_trashed_clause
+
+    visible = media_not_trashed_clause()
     series_id = cached.series_id or (cached.jellyfin_id if cached.item_type in {"Series", "Movie"} else None)
     if series_id:
-        linked = db.scalar(select(Media).where(Media.jellyfin_series_id == series_id))
+        linked = db.scalar(select(Media).where(Media.jellyfin_series_id == series_id, visible))
         if linked is not None:
             return linked
     identity = cached
@@ -484,13 +487,15 @@ def media_for_cache(db: Session, cached: JellyfinLibraryItem) -> Media | None:
     if identity.tmdb_id is None:
         return None
     kind = "film" if identity.item_type == "Movie" else "series"
-    return db.scalar(select(Media).where(Media.tmdb_id == identity.tmdb_id, Media.type == kind))
+    return db.scalar(select(Media).where(Media.tmdb_id == identity.tmdb_id, Media.type == kind, visible))
 
 
 def build_report(db: Session, settings: Settings) -> dict:
+    from mediatracker.core.media_hide import media_not_trashed_clause
+
     movies, series = library_roots(db, settings)
     rows = list(db.scalars(select(JellyfinLibraryItem)).all())
-    medias = list(db.scalars(select(Media)).all())
+    medias = list(db.scalars(select(Media).where(media_not_trashed_clause())).all())
     views = _views(rows)
     media_views: dict[int, list[_View]] = {}
     for view in views:
@@ -1152,6 +1157,8 @@ def _apply_link(db: Session, media: Media, raw: dict, now: datetime) -> None:
 
 def _link_paths(db: Session, now: datetime) -> int:
     """Point an existing file at the Jellyfin item. Does not change a TMDB id or merge fiches."""
+    from mediatracker.core.media_hide import media_not_trashed_clause
+
     changed = 0
     rows = list(
         db.scalars(
@@ -1159,12 +1166,17 @@ def _link_paths(db: Session, now: datetime) -> int:
         ).all()
     )
     items = list(db.scalars(select(MediaItem)).all())
-    medias = {row.id: row for row in db.scalars(select(Media)).all()}
+    medias = {
+        row.id: row
+        for row in db.scalars(select(Media).where(media_not_trashed_clause())).all()
+    }
     for cached in rows:
         item = _slot(items, cached)
         if item is None:
             continue
         media = medias.get(item.media_id)
+        if media is None:
+            continue
         if cached.jellyfin_id and item.jellyfin_item_id != cached.jellyfin_id:
             item.jellyfin_item_id = cached.jellyfin_id
             changed += 1

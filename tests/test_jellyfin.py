@@ -4,6 +4,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 import httpx
+import pytest
 from tests.conftest import csrf, login
 
 from mediatracker.db.models import Media, MediaItem
@@ -15,6 +16,19 @@ from mediatracker.integrations.jellyfin_sync import (
     schedule_library_refresh,
 )
 from mediatracker.integrations.tmdb import TmdbClient
+
+
+@pytest.fixture(autouse=True)
+def jellyfin_webhook_immediate(app):
+    app.state.settings = app.state.settings.model_copy(
+        update={"jellyfin_webhook_batch_delay_seconds": 0.0},
+    )
+    from mediatracker.integrations.jellyfin_webhook_queue import bind_jellyfin_webhook_queue
+
+    queue = bind_jellyfin_webhook_queue(app)
+    queue.configure_delay(0.0)
+    yield
+    queue.cancel_timer()
 
 
 class _Jellyfin:

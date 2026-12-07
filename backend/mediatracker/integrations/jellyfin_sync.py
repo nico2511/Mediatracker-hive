@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import re
 from collections import defaultdict
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
@@ -116,9 +116,7 @@ def maybe_sync_jellyfin(
                     _schedule_poll_retry(db, moment, poll_min)
                 else:
                     watches = [
-                        item
-                        for item in (from_api_item(row, series_index) for row in raw_items)
-                        if item is not None
+                        item for item in (from_api_item(row, series_index) for row in raw_items) if item is not None
                     ]
                     apply_watches(
                         db,
@@ -153,7 +151,13 @@ def sync_watched_now(db: Session, settings: Settings, *, now: datetime | None = 
         release_sqlite_before_network(db)
         raw_items = client.user_items(resolved)
         series_index = client.series_index(resolved) if hasattr(client, "series_index") else {}
-        watches = [item for item in (from_api_item(row, series_index) for row in raw_items) if item is not None]
+        # fmt: off
+        watches = [
+            item
+            for item in (from_api_item(row, series_index) for row in raw_items)
+            if item is not None
+        ]
+        # fmt: on
         changed = apply_watches(
             db,
             watches,
@@ -177,6 +181,188 @@ def sync_watched_now(db: Session, settings: Settings, *, now: datetime | None = 
         client.close()
 
 
+_IDENTITY_WEBHOOK_KINDS = frozenset({"ItemAdded", "ItemUpdated"})
+
+
+def _webhook_user_id(payload: dict) -> str:
+    user_id = payload.get("UserId")
+    if isinstance(user_id, str) and user_id.strip():
+        return user_id.strip()
+    user = payload.get("User")
+    if isinstance(user, dict):
+        raw = user.get("Id")
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+    return ""
+
+
+def _webhook_item_id(payload: dict) -> str:
+    item = payload.get("Item") if isinstance(payload.get("Item"), dict) else {}
+    return str(payload.get("ItemId") or item.get("Id") or "").strip()
+
+
+def webhook_coalesce_key(payload: dict, *, unique_suffix: str | None = None) -> str:
+    """Clé de dédoublonnage : (utilisateur Jellyfin, ItemId). Sans ItemId, chaque événement est isolé."""
+    item_id = _webhook_item_id(payload)
+    if item_id:
+        return f"user:{_webhook_user_id(payload)}:item:{item_id}"
+    if unique_suffix is not None:
+        return f"evt:{unique_suffix}"
+    kind = str(payload.get("NotificationType") or payload.get("Event") or "unknown")
+    return f"evt:{kind}"
+
+
+def _webhook_item_key(payload: dict) -> str:
+    """Compat file d'attente : inclut un suffixe pour les événements sans ItemId."""
+    item_id = _webhook_item_id(payload)
+    if item_id:
+        return webhook_coalesce_key(payload)
+    return webhook_coalesce_key(payload, unique_suffix=str(id(payload)))
+
+
+def coalesce_webhook_payloads(payloads: list[dict]) -> list[dict]:
+    """Garde le dernier payload par clé, ordre = dernier passage de chaque clé (équivalent séquentiel)."""
+    last_by_key: dict[str, dict] = {}
+    last_pos: dict[str, int] = {}
+    for index, payload in enumerate(payloads):
+        item_id = _webhook_item_id(payload)
+        if item_id:
+            key = webhook_coalesce_key(payload)
+        else:
+            key = webhook_coalesce_key(payload, unique_suffix=f"noid:{index}")
+        if key not in last_by_key:
+            last_pos[key] = index
+        last_by_key[key] = payload
+        last_pos[key] = index
+    return [last_by_key[key] for key in sorted(last_by_key.keys(), key=lambda row: last_pos[row])]
+
+
+def payload_schedules_identity(payload: dict) -> bool:
+    kind = str(payload.get("NotificationType") or payload.get("Event") or "")
+    return kind in _IDENTITY_WEBHOOK_KINDS
+
+
+@dataclass
+class JellyfinWebhookBatchContext:
+    """Résolution Jellyfin partagée pour un lot de webhooks (un seul aller-retour réseau)."""
+
+    client: JellyfinClient | None
+    resolved_user: str | None
+    series_index: dict[str, dict]
+    path_prefix: str | None
+    path_map: str | None
+    owns_client: bool = False
+
+
+def prepare_jellyfin_webhook_batch(
+    db: Session,
+    settings: Settings,
+    watches: list[JellyfinWatch],
+    now: datetime,
+) -> JellyfinWebhookBatchContext:
+    """Contacte Jellyfin au plus une fois pour préparer un lot (utilisateur + index séries)."""
+    url, api_key, user_id, prefix, path_map = jellyfin_settings(db, settings)
+    if not url or not api_key or not watches:
+        return JellyfinWebhookBatchContext(None, user_id or None, {}, prefix, path_map, False)
+    client = JellyfinClient(url, api_key, user_id or None)
+    try:
+        resolved_user = resolve_configured_user(db, client, user_id, now)
+        series_index: dict[str, dict] = {}
+        if any(row.series_id for row in watches):
+            series_index = client.series_index(resolved_user)
+        return JellyfinWebhookBatchContext(
+            client,
+            resolved_user,
+            series_index,
+            prefix,
+            path_map,
+            True,
+        )
+    except JellyfinError:
+        client.close()
+        raise
+
+
+def apply_webhook_payloads(
+    db: Session,
+    settings: Settings,
+    payloads: list[dict],
+    now: datetime,
+    *,
+    client: JellyfinClient | None = None,
+    batch_ctx: JellyfinWebhookBatchContext | None = None,
+) -> tuple[int, bool]:
+    """Apply several webhook bodies in one pass (one transaction expected by caller)."""
+    if not payloads:
+        return 0, False
+    scheduled_identity = any(payload_schedules_identity(row) for row in payloads)
+    if scheduled_identity:
+        from mediatracker.library.identity_sync import schedule_identity_read
+
+        schedule_identity_read(db, now)
+    merged: list[JellyfinWatch] = []
+    for payload in coalesce_webhook_payloads(payloads):
+        watch = parse_webhook(payload)
+        if watch is not None:
+            merged.append(watch)
+    if not merged:
+        return 0, scheduled_identity
+    owns = False
+    if batch_ctx is not None:
+        resolved_user = batch_ctx.resolved_user
+        series_index = batch_ctx.series_index
+        prefix = batch_ctx.path_prefix
+        path_map = batch_ctx.path_map
+    else:
+        url, api_key, user_id, prefix, path_map = jellyfin_settings(db, settings)
+        series_index: dict[str, dict] = {}
+        resolved_user = user_id or None
+        owns = client is None
+        needs_index = any(row.series_id for row in merged)
+        if client is None and url and api_key:
+            client = JellyfinClient(url, api_key, user_id or None)
+        if client is not None and url and api_key:
+            try:
+                resolved_user = resolve_configured_user(db, client, user_id, now)
+                if needs_index:
+                    release_sqlite_before_network(db)
+                    series_index = client.series_index(resolved_user)
+            except JellyfinError:
+                series_index = {}
+        try:
+            changed = apply_watches(
+                db,
+                merged,
+                prefix or None,
+                now,
+                user_filter=resolved_user,
+                path_map=path_map,
+                series_index=series_index,
+            )
+            from mediatracker.metro.instrument_phase3 import instrument_jf3_webhook
+            from mediatracker.metro.record import safe_instrument
+
+            safe_instrument(instrument_jf3_webhook, items=changed)
+            return changed, scheduled_identity
+        finally:
+            if owns and client is not None:
+                client.close()
+    changed = apply_watches(
+        db,
+        merged,
+        prefix or None,
+        now,
+        user_filter=resolved_user,
+        path_map=path_map,
+        series_index=series_index,
+    )
+    from mediatracker.metro.instrument_phase3 import instrument_jf3_webhook
+    from mediatracker.metro.record import safe_instrument
+
+    safe_instrument(instrument_jf3_webhook, items=changed)
+    return changed, scheduled_identity
+
+
 def apply_webhook(
     db: Session,
     settings: Settings,
@@ -185,43 +371,8 @@ def apply_webhook(
     *,
     client: JellyfinClient | None = None,
 ) -> int:
-    watch = parse_webhook(payload)
-    if watch is None:
-        return 0
-    url, api_key, user_id, prefix, path_map = jellyfin_settings(db, settings)
-    if user_id and watch.user_id and not _same_jellyfin_user(user_id, watch.user_id):
-        return 0
-    series_index: dict[str, dict] = {}
-    resolved_user = user_id or None
-    owns = client is None
-    if client is None and url and api_key:
-        client = JellyfinClient(url, api_key, user_id or None)
-    if client is not None and url and api_key:
-        try:
-            resolved_user = resolve_configured_user(db, client, user_id, now)
-            if watch.series_id:
-                release_sqlite_before_network(db)
-                series_index = client.series_index(resolved_user)
-        except JellyfinError:
-            series_index = {}
-    try:
-        changed = apply_watches(
-            db,
-            [watch],
-            prefix or None,
-            now,
-            user_filter=resolved_user,
-            path_map=path_map,
-            series_index=series_index,
-        )
-        from mediatracker.metro.instrument_phase3 import instrument_jf3_webhook
-        from mediatracker.metro.record import safe_instrument
-
-        safe_instrument(instrument_jf3_webhook, items=changed)
-        return changed
-    finally:
-        if owns and client is not None:
-            client.close()
+    updated, _scheduled = apply_webhook_payloads(db, settings, [payload], now, client=client)
+    return updated
 
 
 def apply_watches(
@@ -285,11 +436,13 @@ def match_media_items(
             return stored
     items = list(db.scalars(select(MediaItem)).all())
     media = {row.id: row for row in db.scalars(select(Media)).all()}
+    # fmt: off
     by_path = [
         item
         for item in items
         if paths_match(item.file_path, watch.path, path_prefix, parse_path_map(path_map))
     ]
+    # fmt: on
     if by_path:
         return _same_file(items, by_path)
     episode_ids = {value for value in (watch.tmdb_id, watch.episode_tmdb_id) if value is not None}
