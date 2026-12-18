@@ -448,7 +448,7 @@ def _attach_tree(
     if bound_folder == library_root:
         return 0
     for path in folder.rglob("*"):
-        if not path.is_file() or not is_video(path) or is_under(path, skip):
+        if not path.is_file() or not is_video(path, scan_root=library_root) or is_under(path, skip):
             continue
         if not file_belongs_to_media(path, library_root, media, bound=bound_folder):
             continue
@@ -1057,7 +1057,7 @@ def _iter_videos(root: Path, skip: tuple[Path, ...] = ()):
             path = Path(dirpath) / name
             if is_under(path, skip):
                 continue
-            if is_video(path):
+            if is_video(path, scan_root=root):
                 yield path
 
 

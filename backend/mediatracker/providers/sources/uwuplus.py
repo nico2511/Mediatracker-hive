@@ -460,6 +460,10 @@ def _is_ddl_row(row: dict[str, Any]) -> bool:
     filename = _release_filename(row, hints)
     if not filename or _BAD_EXT.search(filename):
         return False
+    from mediatracker.core.sample_detect import is_sample_file
+
+    if is_sample_file(filename):
+        return False
     if not _release_name_complete(filename):
         return False
     unlock_url, hoster = _unlock_url_and_hoster(row)

@@ -97,6 +97,34 @@ def bitrate_sanity_reject_reason(
     return None
 
 
+# Stricter floors when filing a completed download (TMDB duration known).
+FILING_MIN_BPS: dict[str, int] = {
+    "480p": 8_000,
+    "720p": 12_000,
+    "1080p": 25_000,
+    "2160p": 45_000,
+}
+FILING_UNKNOWN_MIN_BPS = 10_000
+
+
+def filing_bitrate_reject_reason(
+    *,
+    size: int | None,
+    quality: str | None,
+    duration_sec: float,
+) -> str | None:
+    """Reject only files that are too small to plausibly match known TMDB duration."""
+    if size is None or size <= 0 or duration_sec <= 0:
+        return None
+    bps = float(size) / float(duration_sec)
+    bucket = quality_bitrate_bucket(quality)
+    lo = FILING_MIN_BPS.get(bucket, FILING_UNKNOWN_MIN_BPS) if bucket else FILING_UNKNOWN_MIN_BPS
+    label = quality or "?"
+    if bps < lo:
+        return f"taille suspecte au rangement : débit trop faible ({label}, {size} o)"
+    return None
+
+
 def _log_reject(reason: str, *, size: int, quality: str | None) -> None:
     logger.info("%s — qualité=%s, taille=%s o", reason, quality or "?", size)
 

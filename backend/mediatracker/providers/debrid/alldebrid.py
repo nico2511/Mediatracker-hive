@@ -147,11 +147,19 @@ class MagnetCacheHit:
 class MagnetFile:
     """One file inside a magnet AllDebrid already has."""
 
-    def __init__(self, index: int, name: str, size: int | None, link: str | None) -> None:
+    def __init__(
+        self,
+        index: int,
+        name: str,
+        size: int | None,
+        link: str | None,
+        parents: tuple[str, ...] = (),
+    ) -> None:
         self.index = index
         self.name = name
         self.size = size
         self.link = link
+        self.parents = parents
 
 
 class MagnetSnapshot:
@@ -867,7 +875,7 @@ def _magnet_snapshot(row: dict[str, Any]) -> MagnetSnapshot:
 def _magnet_files(raw: object) -> list[MagnetFile]:
     found: list[MagnetFile] = []
 
-    def walk(node: object) -> None:
+    def walk(node: object, parents: tuple[str, ...] = ()) -> None:
         if isinstance(node, dict):
             name = node.get("n") or node.get("name") or node.get("filename") or ""
             link = node.get("l") or node.get("link")
@@ -879,15 +887,19 @@ def _magnet_files(raw: object) -> list[MagnetFile]:
                         name=name,
                         size=size if isinstance(size, int) else None,
                         link=link if isinstance(link, str) else None,
+                        parents=parents,
                     )
                 )
+            child_parents = parents
+            if isinstance(name, str) and name and "e" in node:
+                child_parents = parents + (name,)
             for key in ("e", "files", "children"):
                 if key in node:
-                    walk(node[key])
+                    walk(node[key], child_parents)
             return
         if isinstance(node, list):
             for item in node:
-                walk(item)
+                walk(item, parents)
 
     walk(raw)
     return found

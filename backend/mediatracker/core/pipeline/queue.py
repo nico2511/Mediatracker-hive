@@ -856,6 +856,46 @@ def _import_one(db: Session, row: Download, now: datetime, settings: Settings) -
     if source.stat().st_size <= 0:
         _fail(db, row, "EMPTY_FILE", "Le fichier téléchargé est vide.", now)
         return
+    from mediatracker.core.sample_detect import is_sample_file
+
+    link = db.get(Link, row.link_id) if row.link_id else None
+    names_to_check: list[str] = []
+    if link is not None and link.filename:
+        names_to_check.append(link.filename)
+    for name in (source.name, row.filename or ""):
+        if name and name not in names_to_check:
+            names_to_check.append(name)
+    if any(is_sample_file(name) for name in names_to_check):
+        _fail(
+            db,
+            row,
+            "SAMPLE_FILE",
+            "Fichier sample ignoré. Le fichier n'a pas été rangé.",
+            now,
+        )
+        return
+    if media.tmdb_runtime_min is not None and media.tmdb_runtime_min > 0:
+        from mediatracker.core.download_bitrate_sanity import (
+            filing_bitrate_reject_reason,
+            playback_duration_seconds,
+        )
+        from mediatracker.library.parse import parse_release
+
+        release_label = (link.filename if link is not None and link.filename else None) or source.name
+        parsed = parse_release(release_label)
+        quality = parsed.quality
+        duration = playback_duration_seconds(media, item, filename=release_label)
+        file_size = source.stat().st_size
+        reject = filing_bitrate_reject_reason(size=file_size, quality=quality, duration_sec=duration)
+        if reject:
+            _fail(
+                db,
+                row,
+                "FILE_TOO_SMALL",
+                f"{reject} Le fichier n'a pas été rangé.",
+                now,
+            )
+            return
     from mediatracker.hive.download_pipeline import is_hive_fetch_download, verify_hive_completed_file
 
     if is_hive_fetch_download(db, settings, row):

@@ -989,8 +989,13 @@ def _finalize_magnet_claim(
 
     if not isinstance(claimed, ClaimedMagnet):
         return None
+    from mediatracker.core.sample_detect import is_sample_file
+
+    unlocked_name = claimed.direct.filename
+    if unlocked_name and is_sample_file(unlocked_name):
+        return "Fichier sample ignoré."
     waiting_before = is_magnet_wait(row)
-    filename = _prefer_release_name(link.filename, claimed.direct.filename)
+    filename = _prefer_release_name(link.filename, unlocked_name)
     size = claimed.direct.size or link.size
     bad = _probed_direct(claimed.direct.url, size)
     if bad:
@@ -2206,6 +2211,11 @@ def _unlock_inner(
                     retryable=False,
                 )
                 continue
+            from mediatracker.core.sample_detect import is_sample_file
+
+            if direct.filename and is_sample_file(direct.filename):
+                last = DebridError("SAMPLE_FILE", "Fichier sample ignoré.", retryable=False)
+                continue
             filename = _prefer_release_name(link.filename, direct.filename)
             size = direct.size or link.size
             return direct.url, filename, size, url
@@ -2237,7 +2247,13 @@ def _unlock_inner(
                 raise
             last = DebridError(exc.code, exc.message, retryable=False)
             continue
-        filename = _prefer_release_name(link.filename, decision.filename or direct.filename)
+        from mediatracker.core.sample_detect import is_sample_file
+
+        real_name = direct.filename
+        if real_name and is_sample_file(real_name):
+            last = DebridError("SAMPLE_FILE", "Fichier sample ignoré.", retryable=False)
+            continue
+        filename = _prefer_release_name(link.filename, decision.filename or real_name)
         size = decision.size or direct.size or link.size
         return direct.url, filename, size, url
     if last is not None:

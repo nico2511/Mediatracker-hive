@@ -585,6 +585,10 @@ def _candidate(row: object, query: EpisodeQuery, preferences: SourcePreferences)
         filename = title.splitlines()[0].strip() if title else None
     if not filename or not _VIDEO.search(filename):
         return None
+    from mediatracker.core.sample_detect import is_sample_file
+
+    if is_sample_file(filename):
+        return None
     blob = " ".join(
         part
         for part in (
@@ -823,6 +827,10 @@ def _profile_candidate(row: object, query: EpisodeQuery) -> tuple[LinkCandidate,
     hints = row.get("behaviorHints") if isinstance(row.get("behaviorHints"), dict) else {}
     filename = _release_name(row, hints)
     if not filename or _BAD_EXT.search(filename):
+        return None
+    from mediatracker.core.sample_detect import is_sample_file
+
+    if is_sample_file(filename):
         return None
     description = row.get("description") if isinstance(row.get("description"), str) else ""
     name = row.get("name") if isinstance(row.get("name"), str) else ""

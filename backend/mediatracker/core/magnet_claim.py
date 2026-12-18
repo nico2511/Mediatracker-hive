@@ -11,6 +11,7 @@ import re
 import time
 from pathlib import Path
 
+from mediatracker.core.sample_detect import is_sample_file
 from mediatracker.core.selection import BLOCKED_SOURCE_HOSTERS
 from mediatracker.providers.base import DirectLink
 from mediatracker.providers.debrid.alldebrid import AllDebridError, MagnetFile
@@ -114,13 +115,26 @@ def pick_magnet_file(
     file_index: int | None,
     filename: str | None,
 ) -> MagnetFile | None:
-    usable = [item for item in files if item.link and _video(item.name) and not _blocked(item.link)]
+    usable = [
+        item
+        for item in files
+        if item.link
+        and _video(item.name)
+        and not _blocked(item.link)
+        and not is_sample_file(item.name, item.parents)
+    ]
     if filename:
         wanted = Path(filename).name.casefold()
+        for item in files:
+            if Path(item.name).name.casefold() == wanted and is_sample_file(item.name, item.parents):
+                return None
         for item in usable:
             if Path(item.name).name.casefold() == wanted:
                 return item
     if file_index is not None:
+        for item in files:
+            if item.index == file_index and is_sample_file(item.name, item.parents):
+                return None
         for item in usable:
             if item.index == file_index:
                 return item

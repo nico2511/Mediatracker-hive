@@ -76,7 +76,6 @@ _CONTEXTUAL_CA_STRIP = re.compile(
     r"(?i)(?:multi|vff|vfq|vf2|truefrench|french|vostfr|vf)[.\s_\-()]*ca(?:[^a-z0-9]|$)"
 )
 _LANG_MARKER = frozenset({"multi", "vff", "vfq", "vf2", "truefrench", "french", "vostfr", "vf"})
-_SAMPLE = re.compile(r"(?i)(?:^|[._ -])sample(?:[._ -]|$)")
 # Release words glued to an episode. They are not part of the title and must not hide SxxExx.
 _EPISODE_TAG = re.compile(
     r"(?i)\b(?:final|proper|repack|dirfix|rerip|internal|nuked|limited|subbed|dubbed)\b"
@@ -151,10 +150,18 @@ def release_matches_episode(text: str, *, season: int, episode: int) -> bool:
     return False
 
 
-def is_video(path: Path) -> bool:
+def is_video(path: Path, *, scan_root: Path | None = None) -> bool:
     if path.suffix.lower() not in VIDEO_EXT:
         return False
-    return _SAMPLE.search(path.name) is None
+    from mediatracker.core.sample_detect import is_sample_file
+
+    parents: tuple[str, ...] = ()
+    if scan_root is not None:
+        try:
+            parents = path.parent.resolve().relative_to(scan_root.resolve()).parts
+        except ValueError:
+            parents = ()
+    return not is_sample_file(path.name, parents)
 
 
 def parse_path(path: Path, *, root: Path, root_kind: str) -> ParsedName:
