@@ -20,6 +20,7 @@ Image Docker publique : `ghcr.io/nico2511/mediatracker-hive:latest`.
 | --- | --- |
 | [Chaîne de téléchargement](telechargements.md) | Sources, ordre, AllDebrid, aria2, rangement, corbeille |
 | [Médias](medias.md) | Liste des fiches, filtres, fiche film/série, suppression en masse |
+| [Doublons](media-duplicates.md) | Détection, comparaison des fiches, corbeille des fiches et restauration |
 | [TMDB](tmdb.md) | Jeton, catalogue, suivi, correction d’identifiant |
 | [Jellyfin](jellyfin.md) | Synchro, webhook, chemins, import historique |
 | [Hive](hive.md) | Ruches, membres, partage, débits, téléchargements entre instances |

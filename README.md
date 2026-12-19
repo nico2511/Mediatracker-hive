@@ -1,4 +1,4 @@
-> Instantané public de MediaTracker, commit source 4542d66. Le développement se fait ailleurs ; issues bienvenues, PR désactivées pour l'instant.
+> Instantané public de MediaTracker, commit source 612a734. Le développement se fait ailleurs ; issues bienvenues, PR désactivées pour l'instant.
 
 # MediaTracker
 
@@ -10,10 +10,12 @@ MediaTracker s’installe en une seule image Docker avec une interface unique, p
 
 ## À quoi ça sert
 
-- Suivre des titres (TMDB) et récupérer des épisodes ou films depuis une source configurée
-- Télécharger avec aria2 (dans le conteneur, non exposé sur le réseau)
+- Suivre des titres (TMDB, avec notes sur les cartes et vue **Découvrir**) et récupérer des épisodes ou films depuis des sources configurables (dont les addons Stremio et Hive)
+- Télécharger avec AllDebrid et aria2 (dans le conteneur, non exposé sur le réseau)
+- Écarter automatiquement les fichiers d’extrait (`sample`) dès la recherche, et contrôler la cohérence taille/durée avant le rangement (un fichier douteux reste dans les téléchargements, sans suppression)
 - Ranger automatiquement dans vos dossiers Films / Séries
-- Synchroniser avec Jellyfin (optionnel)
+- Détecter et comparer les doublons ; corbeille pour les fichiers et les fiches, avec restauration et sans suppression automatique ([guide](docs/media-duplicates.md))
+- Synchroniser avec Jellyfin dans les deux sens (optionnel) : webhooks traités par lots dans l’ordre d’arrivée, bouton d’accès direct à la fiche Jellyfin
 - Notifications (webhook Home Assistant, etc.)
 
 Accès habituel sur le réseau local : `http://<ip-du-nas>:8080`. Derrière un proxy HTTPS, définissez `PUBLIC_URL` (ex. `https://mediatracker.example.com`, sans chemin) et configurez le proxy pour envoyer `X-Forwarded-Proto`.
