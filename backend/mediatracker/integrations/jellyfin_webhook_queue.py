@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 from mediatracker.db.session import session_scope
-from mediatracker.integrations.jellyfin import JellyfinError, parse_webhook
+from mediatracker.integrations.jellyfin import JellyfinError, carry_forward_webhook_favorite, parse_webhook
 from mediatracker.integrations.jellyfin_sync import (
     _webhook_item_id,
     apply_webhook_payloads,
@@ -244,6 +244,10 @@ class JellyfinWebhookQueue:
         last_by_key: dict[str, _Queued] = {}
         last_pos: dict[str, int] = {}
         for index, entry in enumerate(entries):
+            if entry.coalesce_key in last_by_key:
+                prev = last_by_key[entry.coalesce_key]
+                payload = carry_forward_webhook_favorite(entry.payload, prev.payload)
+                entry = _Queued(coalesce_key=entry.coalesce_key, payload=payload, retries=entry.retries)
             last_by_key[entry.coalesce_key] = entry
             last_pos[entry.coalesce_key] = index
         ordered = sorted(last_by_key.keys(), key=lambda key: last_pos[key])

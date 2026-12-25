@@ -64,6 +64,7 @@ _INT_BOUNDS: dict[str, tuple[int, int]] = {
     "source_cache_seconds": (0, 3600),
     "catalog_interval_hours": (1, 168),
     "catalog_retention_days": (1, 3650),
+    "catalog_manual_refresh_cooldown_seconds": (60, 86400),
     "library_scan_interval_hours": (1, 168),
     "jellyfin_poll_interval_min": (5, 1440),
     "auto_delete_days": (1, 365),
@@ -118,6 +119,10 @@ SETTING_SPECS: dict[str, SettingSpec] = {
     "catalog_retention_days": SettingSpec(False, "int", "catalog_retention_days"),
     "catalog_quality": SettingSpec(False, "str", "catalog_quality", optional=True),
     "catalog_language": SettingSpec(False, "str", "catalog_language", optional=True),
+    "catalog_wawacity_enabled": SettingSpec(False, "bool", "catalog_wawacity_enabled"),
+    "catalog_manual_refresh_cooldown_seconds": SettingSpec(
+        False, "int", "catalog_manual_refresh_cooldown_seconds", optional=True
+    ),
     "tmdb_display_language": SettingSpec(False, "str", "tmdb_display_language", optional=True),
     "tmdb_region": SettingSpec(False, "str", "tmdb_region", optional=True),
     "tmdb_original_languages": SettingSpec(False, "str", "tmdb_original_languages", optional=True),

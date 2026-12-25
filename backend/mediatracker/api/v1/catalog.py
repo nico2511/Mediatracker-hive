@@ -1,6 +1,6 @@
 """Latest-releases catalog: list, refresh, ignore, and follow."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel
@@ -10,7 +10,17 @@ from sqlalchemy.orm import Session
 from mediatracker.api.deps import get_db, require_scope
 from mediatracker.api.errors import Problem
 from mediatracker.api.v1.media import MediaCreate, MediaOut, _to_media, insert_followed
-from mediatracker.core.catalog import _filter_value, _int_setting, catalog_clock, fold_title, refresh_catalog
+from mediatracker.core.catalog import (
+    _filter_value,
+    _int_setting,
+    catalog_clock,
+    catalog_wawacity_enabled,
+    fold_title,
+    manual_refresh_cooldown_seconds,
+    manual_refresh_cooldown_state,
+    record_manual_catalog_refresh,
+    refresh_catalog,
+)
 from mediatracker.core.catalog_list import (
     followed_index as _followed_index,
 )
@@ -91,6 +101,10 @@ class CatalogStatus(BaseModel):
     language: str
     news_sources_usable: bool = True
     notice: str | None = None
+    wawacity_enabled: bool = True
+    next_manual_refresh_at: datetime | None = None
+    cooldown_remaining_seconds: int = 0
+    manual_refresh_cooldown_seconds: int = 900
 
 
 class CatalogRefreshOut(BaseModel):
@@ -174,6 +188,9 @@ def catalog_status(
     quality = _filter_value(db, "catalog_quality", settings.catalog_quality) or ""
     language = _filter_value(db, "catalog_language", settings.catalog_language) or ""
     usable = any_latest_catalog_usable(db, settings)
+    moment = datetime.now(timezone.utc)
+    next_manual, cooldown_left = manual_refresh_cooldown_state(db, settings, moment)
+    wawa_enabled = catalog_wawacity_enabled(db, settings)
     return CatalogStatus(
         last_refresh_at=last,
         next_refresh_at=nxt,
@@ -184,6 +201,10 @@ def catalog_status(
         language=language,
         news_sources_usable=usable,
         notice=None if usable else NOTICE_NO_LATEST_SOURCES,
+        wawacity_enabled=wawa_enabled,
+        next_manual_refresh_at=next_manual,
+        cooldown_remaining_seconds=cooldown_left,
+        manual_refresh_cooldown_seconds=manual_refresh_cooldown_seconds(db, settings),
     )
 
 
@@ -264,6 +285,20 @@ def refresh_now(
 ) -> CatalogRefreshOut:
     del _principal
     settings = request.app.state.settings
+    if not catalog_wawacity_enabled(db, settings):
+        raise Problem(422, "Réglage", "Les nouveautés Wawacity sont désactivées dans les réglages.")
+    moment = datetime.now(timezone.utc)
+    next_manual, cooldown_left = manual_refresh_cooldown_state(db, settings, moment)
+    if next_manual is not None and moment < next_manual:
+        raise Problem(
+            429,
+            "Trop tôt",
+            f"Actualisation manuelle possible dans {cooldown_left} s.",
+            extra={
+                "cooldown_remaining_seconds": cooldown_left,
+                "next_manual_refresh_at": next_manual.isoformat() if next_manual else None,
+            },
+        )
     sources = sources_for_catalog(db, settings)
     if not sources:
         raise Problem(422, "Source", "Configurez l'URL Wawacity pour actualiser les nouveautés.")
@@ -272,6 +307,8 @@ def refresh_now(
     finally:
         for _provider_id, _source_type, source in sources:
             close_source(source)
+    record_manual_catalog_refresh(db, moment)
+    db.commit()
     return CatalogRefreshOut(
         added=report.added,
         updated=report.updated,

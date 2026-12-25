@@ -2,7 +2,8 @@
 import { computed, onMounted, ref } from "vue";
 
 import StatusIcon from "./StatusIcon.vue";
-import {api, userFacingApiError} from "../api";
+import { useCatalogManualCooldown } from "../composables/useCatalogManualCooldown";
+import { api, userFacingApiError } from "../api";
 import { formatParis } from "../time";
 
 interface DownloadCard {
@@ -24,6 +25,9 @@ interface CatalogStatus {
   last_refresh_at: string | null;
   next_refresh_at: string | null;
   last_error: string | null;
+  wawacity_enabled?: boolean;
+  cooldown_remaining_seconds?: number;
+  next_manual_refresh_at?: string | null;
 }
 
 const props = defineProps<{
@@ -38,8 +42,16 @@ const catalogStatus = ref<CatalogStatus | null>(null);
 const catalogRefreshing = ref(false);
 const catalogNotice = ref("");
 
+const { syncFromStatus, refreshDisabled, refreshLabel } = useCatalogManualCooldown();
+
 const activeCount = computed(() => props.active.length);
 const failedCount = computed(() => props.failed.length);
+
+const showCatalogRow = computed(() => catalogStatus.value?.wawacity_enabled !== false);
+
+const catalogRefreshDisabled = computed(() => catalogRefreshing.value || refreshDisabled.value);
+
+const catalogRefreshButtonLabel = computed(() => refreshLabel(catalogRefreshing.value));
 
 const activeSummary = computed(() => {
   if (!activeCount.value) {
@@ -99,6 +111,16 @@ const catalogLine = computed(() => {
   return `Catalogue actualisé ${when}${next}${err}`;
 });
 
+async function loadCatalogStatus() {
+  try {
+    catalogStatus.value = await api<CatalogStatus>("/api/v1/catalog/status");
+    syncFromStatus(catalogStatus.value);
+  } catch {
+    catalogStatus.value = null;
+    syncFromStatus(null);
+  }
+}
+
 onMounted(() => {
   void loadMeta();
 });
@@ -124,22 +146,22 @@ async function loadMeta() {
   } catch {
     diskFreeLabel.value = "";
   }
-  try {
-    catalogStatus.value = await api<CatalogStatus>("/api/v1/catalog/status");
-  } catch {
-    catalogStatus.value = null;
-  }
+  await loadCatalogStatus();
 }
 
 async function refreshCatalog() {
+  if (catalogRefreshDisabled.value) {
+    return;
+  }
   catalogRefreshing.value = true;
   catalogNotice.value = "";
   try {
     const report = await api<{ error: string | null }>("/api/v1/catalog/refresh", { method: "POST" });
     catalogNotice.value = report.error || "Catalogue actualisé.";
-    catalogStatus.value = await api<CatalogStatus>("/api/v1/catalog/status");
+    await loadCatalogStatus();
   } catch (err) {
     catalogNotice.value = userFacingApiError(err, "Actualisation impossible.");
+    await loadCatalogStatus();
   } finally {
     catalogRefreshing.value = false;
   }
@@ -172,10 +194,16 @@ async function refreshCatalog() {
         <router-link to="/sante">Santé</router-link>
       </li>
     </ul>
-    <p v-if="catalogLine" class="hint home-technical-catalog">
+    <p v-if="showCatalogRow && catalogLine" class="hint home-technical-catalog" data-testid="home-catalog-row">
       {{ catalogLine }}
-      <button type="button" class="link-button" :disabled="catalogRefreshing" @click="refreshCatalog">
-        {{ catalogRefreshing ? "Actualisation…" : "Actualiser" }}
+      <button
+        type="button"
+        class="link-button"
+        data-testid="home-catalog-refresh"
+        :disabled="catalogRefreshDisabled"
+        @click="refreshCatalog"
+      >
+        {{ catalogRefreshButtonLabel }}
       </button>
     </p>
     <p v-if="catalogNotice" class="hint">{{ catalogNotice }}</p>

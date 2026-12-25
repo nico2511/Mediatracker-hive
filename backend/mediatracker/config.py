@@ -123,6 +123,8 @@ class Settings(BaseSettings):
     catalog_retention_days: int = 60
     catalog_quality: str = "HD"
     catalog_language: str = "VFF"
+    catalog_wawacity_enabled: bool = True
+    catalog_manual_refresh_cooldown_seconds: int = 900
     tmdb_display_language: str = "fr-FR"
     tmdb_region: str = "FR"
     tmdb_original_languages: str = ""

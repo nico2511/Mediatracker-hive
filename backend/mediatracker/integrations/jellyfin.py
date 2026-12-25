@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 _WATCHED_EVENTS = frozenset({"PlaybackStop", "UserDataSaved"})
 _ITEM_TYPES = frozenset({"Episode", "Movie"})
+_SERIES_TYPE = "Series"
 # ItemFields on Jellyfin 10.10/10.11. SeriesId, SeriesName and ProductionYear are
 # always on the item; sending them as Fields makes the server return 400.
 _ITEM_FIELDS = "ProviderIds,Path,ParentId"
@@ -42,7 +43,8 @@ class JellyfinWatch:
     season: int | None
     episode: int | None
     path: str | None
-    played: bool
+    played: bool | None = None
+    is_favorite: bool | None = None
     user_id: str | None = None
     tvdb_id: int | None = None
     series_tmdb_id: int | None = None
@@ -416,7 +418,8 @@ def from_api_item(raw: dict, series_by_id: dict[str, dict] | None = None) -> Jel
         return None
     user_data = raw.get("UserData") if isinstance(raw.get("UserData"), dict) else {}
     played, percent = _played_state(user_data, raw)
-    if played is None:
+    is_favorite = _as_bool(user_data.get("IsFavorite"))
+    if played is None and is_favorite is None:
         return None
     providers = raw.get("ProviderIds") if isinstance(raw.get("ProviderIds"), dict) else {}
     # SeriesId is the show. ParentId and SeasonId point at the season, not a second show.
@@ -454,6 +457,7 @@ def from_api_item(raw: dict, series_by_id: dict[str, dict] | None = None) -> Jel
         episode=_first_int(raw.get("IndexNumber"), raw.get("EpisodeNumber")),
         path=raw.get("Path") if isinstance(raw.get("Path"), str) else None,
         played=played,
+        is_favorite=is_favorite,
         tvdb_id=tvdb,
         series_tmdb_id=series_tmdb,
         episode_tmdb_id=episode_tmdb,
@@ -467,6 +471,70 @@ def from_api_item(raw: dict, series_by_id: dict[str, dict] | None = None) -> Jel
     )
 
 
+def from_api_series(raw: dict) -> JellyfinWatch | None:
+    """Series row from ``series_index`` — favorites only, no extra network call."""
+    item_type = str(raw.get("Type") or "")
+    if item_type != _SERIES_TYPE:
+        return None
+    if is_jellyfin_placeholder(raw):
+        return None
+    user_data = raw.get("UserData") if isinstance(raw.get("UserData"), dict) else {}
+    is_favorite = _as_bool(user_data.get("IsFavorite"))
+    if is_favorite is None:
+        return None
+    providers = raw.get("ProviderIds") if isinstance(raw.get("ProviderIds"), dict) else {}
+    tmdb = _first_int(providers.get("Tmdb"), providers.get("TMDB"))
+    item_id = str(raw.get("Id") or "")
+    return JellyfinWatch(
+        item_id=item_id,
+        item_type=_SERIES_TYPE,
+        tmdb_id=tmdb,
+        series_tmdb_id=tmdb,
+        season=None,
+        episode=None,
+        path=None,
+        played=None,
+        is_favorite=is_favorite,
+        tvdb_id=_first_int(providers.get("Tvdb"), providers.get("TVDB")),
+        series_id=item_id or None,
+        series_name=raw.get("Name") if isinstance(raw.get("Name"), str) else None,
+        series_year=_as_int(raw.get("ProductionYear")),
+        imdb_id=_text_id(providers.get("Imdb") or providers.get("IMDB")),
+        series_original_name=(
+            raw.get("OriginalTitle") if isinstance(raw.get("OriginalTitle"), str) else None
+        ),
+    )
+
+
+def carry_forward_webhook_favorite(later: dict, earlier: dict) -> dict:
+    """Keep ``Favorite`` from an earlier webhook when a later one (e.g. ``PlaybackStop``) omits it."""
+    if favorite_from_webhook_payload(later) is not None:
+        return later
+    prev = favorite_from_webhook_payload(earlier)
+    if prev is None:
+        return later
+    merged = dict(later)
+    merged["Favorite"] = prev
+    return merged
+
+
+def favorite_from_webhook_payload(payload: dict) -> bool | None:
+    """Read Jellyfin favorite flag from a webhook body (flat or nested ``UserData``)."""
+    parsed = _as_bool(payload.get("Favorite"))
+    if parsed is not None:
+        return parsed
+    item = payload.get("Item") if isinstance(payload.get("Item"), dict) else {}
+    parsed = _as_bool(item.get("Favorite"))
+    if parsed is not None:
+        return parsed
+    for source in (payload.get("UserData"), item.get("UserData") if item else None):
+        if isinstance(source, dict):
+            parsed = _as_bool(source.get("IsFavorite"))
+            if parsed is not None:
+                return parsed
+    return None
+
+
 def parse_webhook(payload: dict) -> JellyfinWatch | None:
     """Webhook plugin payload (flat fields) or a nested ``Item`` object.
 
@@ -478,7 +546,11 @@ def parse_webhook(payload: dict) -> JellyfinWatch | None:
         return None
     item = payload.get("Item") if isinstance(payload.get("Item"), dict) else {}
     item_type = str(payload.get("ItemType") or item.get("Type") or "")
-    if item_type not in _ITEM_TYPES:
+    favorite = favorite_from_webhook_payload(payload)
+    if item_type == _SERIES_TYPE:
+        if kind != "UserDataSaved" or favorite is None:
+            return None
+    elif item_type not in _ITEM_TYPES:
         return None
     played = _as_bool(payload.get("Played"))
     completed = _as_bool(payload.get("PlayedToCompletion"))
@@ -493,7 +565,7 @@ def parse_webhook(payload: dict) -> JellyfinWatch | None:
             return None
         played = True
         playback_event = True
-    elif played is None:
+    elif played is None and favorite is None:
         return None
     if is_jellyfin_placeholder(item, payload):
         return None
@@ -518,6 +590,9 @@ def parse_webhook(payload: dict) -> JellyfinWatch | None:
     if user_id is None and isinstance(payload.get("User"), dict):
         raw_user = payload["User"].get("Id")
         user_id = raw_user if isinstance(raw_user, str) else None
+    series_tmdb = tmdb if item_type in {_SERIES_TYPE, "Movie"} else None
+    if item_type == _SERIES_TYPE and series_id is None:
+        series_id = item_id or None
     return JellyfinWatch(
         item_id=item_id,
         item_type=item_type,
@@ -526,6 +601,7 @@ def parse_webhook(payload: dict) -> JellyfinWatch | None:
         episode=episode,
         path=path,
         played=played,
+        is_favorite=favorite,
         user_id=user_id,
         tvdb_id=tvdb,
         series_id=series_id,
@@ -533,7 +609,7 @@ def parse_webhook(payload: dict) -> JellyfinWatch | None:
         series_year=series_year,
         imdb_id=imdb,
         episode_tmdb_id=tmdb if item_type == "Episode" else None,
-        series_tmdb_id=tmdb if item_type == "Movie" else None,
+        series_tmdb_id=series_tmdb,
         last_played_at=_last_played_at(user_data, item, payload),
         playback_event=playback_event,
     )

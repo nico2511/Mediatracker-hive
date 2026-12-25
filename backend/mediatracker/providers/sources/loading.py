@@ -90,7 +90,11 @@ def any_latest_source_usable(db: Session, settings: Settings) -> bool:
 
 def sources_for_catalog(db: Session, settings: Settings) -> list[tuple[int, str, object]]:
     """Enabled sources that publish a latest-releases feed. They share the poll pacer and cache."""
+    from mediatracker.core.catalog import catalog_wawacity_enabled
     from mediatracker.core.source_availability import source_usable
+
+    if not catalog_wawacity_enabled(db, settings):
+        return []
 
     delay = _int_setting(db, "source_request_delay_seconds", settings.source_request_delay_seconds)
     ttl = _int_setting(db, "source_cache_seconds", settings.source_cache_seconds)

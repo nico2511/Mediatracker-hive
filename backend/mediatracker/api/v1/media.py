@@ -1657,6 +1657,15 @@ def update_media(
         row.tmdb_identify_candidates = None
         if row.last_repair_summary == "À identifier TMDB.":
             row.last_repair_summary = None
+    unset = body.model_dump(exclude_unset=True)
+    if "keep" in unset:
+        new_keep = data.pop("keep")
+        if new_keep is not None:
+            new_bool = bool(new_keep)
+            if new_bool != bool(row.keep):
+                from mediatracker.core.keep import note_manual_keep_change
+
+                note_manual_keep_change(row, new_bool)
     payload = {k: v for k, v in data.items() if k != "followed"} if patch_followed else data
     for key, value in payload.items():
         if key == "tmdb_id" and tmdb_fetched:
@@ -2242,6 +2251,15 @@ def update_item(
     data = body.model_dump(exclude_unset=True)
     downloaded = data.pop("downloaded", None)
     watched = data.pop("watched", None)
+    unset = body.model_dump(exclude_unset=True)
+    if "keep" in unset:
+        new_keep = data.pop("keep")
+        if new_keep is not None:
+            new_bool = bool(new_keep)
+            if new_bool != bool(row.keep):
+                from mediatracker.core.keep import note_manual_keep_change
+
+                note_manual_keep_change(row, new_bool)
     for key, value in data.items():
         setattr(row, key, value)
     if row.season is not None and row.episode is not None and row.state == "ambiguous":

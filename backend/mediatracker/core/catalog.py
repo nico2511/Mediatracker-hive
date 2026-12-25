@@ -5,6 +5,7 @@ already uses. This module does not import a site.
 """
 
 import logging
+import math
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -31,6 +32,7 @@ _LAST = "catalog.last_refresh_at"
 _NEXT = "catalog.next_refresh_at"
 _STREAK = "catalog.error_streak"
 _ERROR = "catalog.last_error"
+_LAST_MANUAL = "catalog.last_manual_refresh_at"
 _MATCH_CAP = 25
 _DIGEST_CAP = 30
 
@@ -115,8 +117,45 @@ def refresh_due(db: Session, now: datetime) -> bool:
     return nxt is None or now >= nxt
 
 
+def catalog_wawacity_enabled(db: Session, settings: Settings) -> bool:
+    row = db.get(Setting, "catalog_wawacity_enabled")
+    if row is None or not str(row.value or "").strip():
+        return settings.catalog_wawacity_enabled
+    return str(row.value).strip().lower() == "true"
+
+
+def manual_refresh_cooldown_seconds(db: Session, settings: Settings) -> int:
+    return _int_setting(
+        db,
+        "catalog_manual_refresh_cooldown_seconds",
+        settings.catalog_manual_refresh_cooldown_seconds,
+    )
+
+
+def manual_refresh_cooldown_state(
+    db: Session,
+    settings: Settings,
+    now: datetime,
+) -> tuple[datetime | None, int]:
+    last = _parse_dt(_text(db, _LAST_MANUAL))
+    if last is None:
+        return None, 0
+    cooldown = timedelta(seconds=max(0, manual_refresh_cooldown_seconds(db, settings)))
+    next_at = last + cooldown
+    if now >= next_at:
+        return None, 0
+    remaining = max(1, math.ceil((next_at - now).total_seconds()))
+    return next_at, remaining
+
+
+def record_manual_catalog_refresh(db: Session, now: datetime) -> None:
+    _put(db, _LAST_MANUAL, now.isoformat(), now)
+
+
 def maybe_refresh_catalog(db: Session, settings: Settings, **kwargs) -> RefreshReport | None:
     """One catalog pass when the interval (or the error backoff) has elapsed."""
+    if not catalog_wawacity_enabled(db, settings):
+        return None
     moment = kwargs.get("now") or datetime.now(timezone.utc)
     if kwargs.get("sources") is None and not refresh_due(db, moment):
         return None

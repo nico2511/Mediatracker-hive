@@ -394,6 +394,44 @@ def test_flush_isolates_errors_and_requeues(monkeypatch, client, app):
     queue.flush(app)
 
 
+def test_coalesce_favorite_survives_playback_stop(client, app):
+    _configure_jellyfin(client)
+    media = _series_episode(client)
+    settings = app.state.settings
+    factory = app.state.session_factory
+    now = datetime.now(timezone.utc)
+    item_id = "jf-fav-then-play"
+    payloads = [
+        {
+            "NotificationType": "UserDataSaved",
+            "ItemType": "Episode",
+            "ItemId": item_id,
+            "Provider_tmdb": "900201",
+            "SeasonNumber": 1,
+            "EpisodeNumber": 2,
+            "Favorite": True,
+            "Played": False,
+            "UserId": "user-1",
+        },
+        _playback_done(item_id=item_id),
+    ]
+    with session_scope(factory) as db:
+        apply_webhook_payloads(db, settings, payloads, now)
+        db.commit()
+    from sqlalchemy import select
+
+    from mediatracker.db.models import MediaItem
+
+    db = factory()
+    try:
+        item = db.scalars(select(MediaItem).where(MediaItem.media_id == media["id"])).first()
+        assert item is not None
+        assert item.keep is True
+        assert item.keep_source == "jellyfin"
+    finally:
+        db.close()
+
+
 def test_events_without_item_id_are_not_merged():
     payloads = [
         {"NotificationType": "ItemAdded", "ItemType": "Movie", "Name": "A"},

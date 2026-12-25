@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from mediatracker.config import Settings, get_settings
+from mediatracker.core.keep import apply_jellyfin_is_favorite
 from mediatracker.core.metrics.worker_counters import TASK_JELLYFIN_SYNC, track_task
 from mediatracker.db.models import Media, MediaItem, Setting
 from mediatracker.db.session import release_sqlite_before_network
@@ -25,7 +26,9 @@ from mediatracker.integrations.jellyfin import (
     JellyfinError,
     JellyfinWatch,
     canonical_user_guid,
+    carry_forward_webhook_favorite,
     from_api_item,
+    from_api_series,
     parse_webhook,
     paths_match,
     resolve_user_id,
@@ -115,9 +118,7 @@ def maybe_sync_jellyfin(
                     _remember(db, LAST_ERROR, exc.message, moment)
                     _schedule_poll_retry(db, moment, poll_min)
                 else:
-                    watches = [
-                        item for item in (from_api_item(row, series_index) for row in raw_items) if item is not None
-                    ]
+                    watches = _watches_from_poll(raw_items, series_index)
                     apply_watches(
                         db,
                         watches,
@@ -152,12 +153,7 @@ def sync_watched_now(db: Session, settings: Settings, *, now: datetime | None = 
         raw_items = client.user_items(resolved)
         series_index = client.series_index(resolved) if hasattr(client, "series_index") else {}
         # fmt: off
-        watches = [
-            item
-            for item in (from_api_item(row, series_index) for row in raw_items)
-            if item is not None
-        ]
-        # fmt: on
+        watches = _watches_from_poll(raw_items, series_index)
         changed = apply_watches(
             db,
             watches,
@@ -232,6 +228,8 @@ def coalesce_webhook_payloads(payloads: list[dict]) -> list[dict]:
             key = webhook_coalesce_key(payload, unique_suffix=f"noid:{index}")
         if key not in last_by_key:
             last_pos[key] = index
+        else:
+            payload = carry_forward_webhook_favorite(payload, last_by_key[key])
         last_by_key[key] = payload
         last_pos[key] = index
     return [last_by_key[key] for key in sorted(last_by_key.keys(), key=lambda row: last_pos[row])]
@@ -375,6 +373,15 @@ def apply_webhook(
     return updated
 
 
+def _watches_from_poll(raw_items: list[dict], series_index: dict[str, dict]) -> list[JellyfinWatch]:
+    watches = [item for item in (from_api_item(row, series_index) for row in raw_items) if item is not None]
+    for raw in series_index.values():
+        row = from_api_series(raw)
+        if row is not None:
+            watches.append(row)
+    return watches
+
+
 def apply_watches(
     db: Session,
     watches: list[JellyfinWatch],
@@ -390,12 +397,17 @@ def apply_watches(
     medias = list(db.scalars(select(Media)).all())
     accepted = {row.id: accepted_series_ids(row, watches, series_index) for row in medias}
     pending: dict[int, list[JellyfinWatch]] = defaultdict(list)
+    series_pending: dict[str, list[JellyfinWatch]] = defaultdict(list)
     for watch in watches:
         if user_filter and watch.user_id and not _same_jellyfin_user(user_filter, watch.user_id):
             logger.debug(
                 "Événement Jellyfin ignoré : utilisateur %s ne correspond pas au filtre configuré.",
                 watch.user_id,
             )
+            continue
+        if watch.item_type == "Series":
+            if watch.item_id:
+                series_pending[watch.item_id].append(watch)
             continue
         for item in match_media_items(db, watch, path_prefix, path_map, accepted):
             _remember_external_ids(db, item.media_id, watch)
@@ -405,9 +417,18 @@ def apply_watches(
         if item is None:
             continue
         combined = _combine_watches(group)
-        if apply_played(db, item, combined, now):
+        fav_changed = _apply_item_favorite(db, item, combined.is_favorite)
+        if apply_played(db, item, combined, now) or fav_changed:
             changed += 1
             touched_media.add(item.media_id)
+    for _series_id, group in series_pending.items():
+        combined = _combine_watches(group)
+        if combined.is_favorite is None:
+            continue
+        for media in match_series_media(db, combined, accepted):
+            if apply_jellyfin_is_favorite(media, combined.is_favorite):
+                changed += 1
+                touched_media.add(media.id)
     if touched_media:
         from mediatracker.core.fiche_check import touch_fiche_checked
         from mediatracker.core.series_follow import stop_following_complete_series
@@ -502,6 +523,39 @@ def _remember_external_ids(db: Session, media_id: int, watch: JellyfinWatch) -> 
         row.tmdb_id = series_tmdb
 
 
+def _apply_item_favorite(db: Session, item: MediaItem, is_favorite: bool | None) -> bool:
+    if is_favorite is None:
+        return False
+    media = db.get(Media, item.media_id)
+    if media is None:
+        return False
+    if media.type == "film":
+        return apply_jellyfin_is_favorite(media, is_favorite)
+    return apply_jellyfin_is_favorite(item, is_favorite)
+
+
+def match_series_media(
+    db: Session,
+    watch: JellyfinWatch,
+    accepted: dict[int, set[str]] | None = None,
+) -> list[Media]:
+    if watch.item_type != "Series" or not watch.item_id:
+        return []
+    matched: list[Media] = []
+    for row in db.scalars(select(Media).where(Media.type == "series")).all():
+        manual = (row.jellyfin_series_id or "").strip()
+        if manual == watch.item_id:
+            matched.append(row)
+            continue
+        allowed = (accepted or {}).get(row.id) or set()
+        if watch.item_id in allowed:
+            matched.append(row)
+            continue
+        if _same_series(row, watch):
+            matched.append(row)
+    return matched
+
+
 def apply_played(db: Session, item: MediaItem, watch: JellyfinWatch, now: datetime) -> bool:
     changed = False
     if watch.placeholder:
@@ -509,6 +563,8 @@ def apply_played(db: Session, item: MediaItem, watch: JellyfinWatch, now: dateti
     if watch.item_id and item.jellyfin_item_id != watch.item_id:
         item.jellyfin_item_id = watch.item_id
         changed = True
+    if watch.played is None:
+        return changed
     if item.watched == watch.played:
         return changed
     from mediatracker.core.watch_manual_lock import clear_manual_lock, jellyfin_blocks_manual
@@ -704,14 +760,27 @@ def suggest_jellyfin_series_candidate(
 
 
 def _combine_watches(watches: list[JellyfinWatch]) -> JellyfinWatch:
-    played = any(row.played for row in watches)
-    primary = next((row for row in reversed(watches) if row.played), watches[-1])
+    played_known = [row.played for row in watches if row.played is not None]
+    played = any(played_known) if played_known else None
+    primary = next(
+        (row for row in reversed(watches) if row.played is True),
+        watches[-1],
+    )
     last_played: datetime | None = None
     for row in watches:
         if row.played and row.last_played_at is not None:
             if last_played is None or row.last_played_at > last_played:
                 last_played = row.last_played_at
-    return replace(primary, played=played, last_played_at=last_played or primary.last_played_at)
+    favorite: bool | None = None
+    for row in watches:
+        if row.is_favorite is not None:
+            favorite = row.is_favorite
+    return replace(
+        primary,
+        played=played,
+        is_favorite=favorite,
+        last_played_at=last_played or primary.last_played_at,
+    )
 
 
 def accepted_series_ids(

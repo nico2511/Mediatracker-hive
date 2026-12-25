@@ -13,4 +13,6 @@ export interface QuickTarget {
   jellyfinUrl?: string | null;
   ignored?: boolean;
   season?: number | null;
+  /** Onglet Wawacity (Nouveautés) : pas d’action « Ignorer / Masquer ». */
+  wawacityNouveautes?: boolean;
 }

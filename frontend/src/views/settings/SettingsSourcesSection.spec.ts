@@ -866,4 +866,36 @@ describe("SettingsSourcesSection", () => {
     });
     await flushPromises();
   });
+
+  it("affiche et enregistre catalog_wawacity_enabled dans le bloc Wawacity", async () => {
+    fetchSettingsMock.mockResolvedValue({
+      settings: [
+        { key: "download_source_order", value: "wawacity,comet", secret: false, set: true },
+        { key: "catalog_wawacity_enabled", value: true, secret: false, set: true },
+        { key: "wawacity_base_url", value: "https://wawa-neutre.example", secret: false, set: true },
+      ],
+      source_defaults: {
+        comet_base_urls: ["https://comet-defaut.example"],
+        torrentio_base_url: "https://torrentio-defaut.example",
+      },
+    });
+    const wrapper = mountSources();
+    await flushPromises();
+    const wawaCard = wrapper.findAll(".source-card").find((card) => card.text().includes("Wawacity"));
+    expect(wawaCard).toBeTruthy();
+    const expand = wawaCard!.findAll("button").find((btn) => btn.text().includes("Réglages"));
+    expect(expand).toBeTruthy();
+    await expand!.trigger("click");
+    await flushPromises();
+    const toggle = wawaCard!.find('[data-testid="catalog-wawacity-enabled"]');
+    expect(toggle.exists()).toBe(true);
+    expect((toggle.element as HTMLInputElement).checked).toBe(true);
+    await toggle.setValue(false);
+    const save = wawaCard!.findAll("button").find((btn) => btn.text() === "Enregistrer");
+    expect(save).toBeTruthy();
+    await save!.trigger("click");
+    await flushPromises();
+    const values = (patchSettingsMock.mock.calls.at(-1)?.[0] as { values: Record<string, unknown> }).values;
+    expect(values.catalog_wawacity_enabled).toBe(false);
+  });
 });

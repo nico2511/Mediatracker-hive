@@ -8,6 +8,40 @@ from mediatracker.db.models import Media, MediaItem, MediaSeason
 MIGRATION_FLAG_KEY = "cleanup_auto_default_migrated"
 MIGRATION_NOTICE_KEY = "cleanup_keep_migration_notice"
 
+_PROTECTED_KEEP_SOURCES = frozenset({"manual", "hive"})
+
+
+def apply_jellyfin_is_favorite(row: Media | MediaItem, is_favorite: bool) -> bool:
+    """Apply Jellyfin ``IsFavorite`` to one ``keep`` row. Returns whether something changed.
+
+    Le cœur Jellyfin fait foi tant qu'il est actif côté Jellyfin : retirer « Garder » dans
+    MediaTracker sans enlever le cœur dans Jellyfin sera rétabli à la prochaine synchro.
+    Seuls les gardes explicitement ``manual`` ou ``hive`` résistent à un retrait Jellyfin.
+    """
+    if is_favorite:
+        if row.keep and row.keep_source in _PROTECTED_KEEP_SOURCES:
+            return False
+        if not row.keep:
+            row.keep = True
+            row.keep_source = "jellyfin"
+            return True
+        return False
+    if row.keep_source != "jellyfin":
+        return False
+    row.keep = False
+    row.keep_source = None
+    return True
+
+
+def note_manual_keep_change(row: Media | MediaItem, keep: bool) -> None:
+    """Utilisateur a changé « Garder » via l'API (``keep`` a une nouvelle valeur).
+
+    ``keep_source=manual`` protège un garder actif ; ``keep=False`` n'enregistre pas de refus
+    persistant — Jellyfin peut reprendre la main si le cœur reste actif.
+    """
+    row.keep = keep
+    row.keep_source = "manual" if keep else None
+
 
 def season_keep_map(db: Session, media_id: int) -> dict[int, MediaSeason]:
     return {

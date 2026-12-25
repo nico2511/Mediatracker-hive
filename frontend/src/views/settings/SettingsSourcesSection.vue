@@ -66,6 +66,7 @@ const hosterPreferenceStored = ref("");
 
 const wawacityUrl = ref("");
 const wawacityAgent = ref("");
+const catalogWawacityEnabled = ref(true);
 const freeTelechargerUrl = ref("");
 const freeTelechargerAgent = ref("");
 const torrentioUrl = ref("");
@@ -440,6 +441,9 @@ async function loadSettings() {
     if (row.key === "wawacity_user_agent") {
       wawacityAgent.value = settingAsString(row.value);
     }
+    if (row.key === "catalog_wawacity_enabled") {
+      catalogWawacityEnabled.value = row.value === true || row.value === "true";
+    }
     if (row.key === "free_telecharger_user_agent") {
       freeTelechargerAgent.value = settingAsString(row.value);
     }
@@ -522,6 +526,7 @@ async function saveCore() {
         hoster_preference: resolvedHosterPreference(),
         wawacity_base_url: wawacityUrl.value,
         wawacity_user_agent: wawacityAgent.value,
+        catalog_wawacity_enabled: catalogWawacityEnabled.value,
         free_telecharger_user_agent: freeTelechargerAgent.value,
         torrentio_base_url: torrentioUrl.value,
         comet_base_urls: cometInstanceUrls.value.join("\n"),
@@ -890,6 +895,13 @@ const SOURCE_BLURBS: Record<string, string> = {
             <span>User-Agent</span>
             <input v-model="wawacityAgent" placeholder="Navigateur, vide = valeur par défaut" />
           </label>
+          <label class="settings-checkbox">
+            <input v-model="catalogWawacityEnabled" type="checkbox" data-testid="catalog-wawacity-enabled" />
+            <span>Afficher les nouveautés Wawacity dans Nouveautés (films et séries)</span>
+          </label>
+          <p class="hint">
+            Si décoché, le worker n’actualise plus le catalogue Wawacity et l’onglet disparaît des pages Nouveautés.
+          </p>
         </template>
 
         <template v-else-if="id === 'free_telecharger'">

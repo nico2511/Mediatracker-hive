@@ -88,6 +88,7 @@ const view = computed(() => {
     jellyfinUrl: over.jellyfinUrl || base.jellyfinUrl || null,
     ignored: Boolean(base.ignored),
     season: base.season ?? null,
+    wawacityNouveautes: Boolean(base.wawacityNouveautes),
   };
 });
 
@@ -377,7 +378,13 @@ onUnmounted(() => document.removeEventListener("keydown", onKey));
             <a v-if="view.sourceUrl" class="button" :href="view.sourceUrl" target="_blank" rel="noopener noreferrer">
               Source
             </a>
-            <button v-if="view.catalogId && !view.ignored" type="button" @click="hide">Masquer</button>
+            <button
+              v-if="view.catalogId && !view.ignored && !view.wawacityNouveautes"
+              type="button"
+              @click="hide"
+            >
+              Masquer
+            </button>
           </template>
           <button v-if="view.ignored && view.catalogId" type="button" @click="restore">Réafficher</button>
           <button type="button" @click="emit('close')">Fermer</button>

@@ -272,6 +272,10 @@ def ha_refresh_catalog(
     del _principal
     settings = request.app.state.settings
     _instrument_ha_action("refresh-catalog")
+    from mediatracker.core.catalog import catalog_wawacity_enabled
+
+    if not catalog_wawacity_enabled(db, settings):
+        raise Problem(422, "Réglage", "Les nouveautés Wawacity sont désactivées dans les réglages.")
     sources = sources_for_catalog(db, settings)
     if not sources:
         raise Problem(422, "Source", "Configurez l'URL Wawacity pour actualiser les nouveautés.")
